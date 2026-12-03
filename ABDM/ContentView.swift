@@ -1,0 +1,681 @@
+import SwiftUI
+import UIKit
+import CryptoKit
+
+extension Color {
+    /// AB Download Manager's brand purple.
+    static let abdm = Color(red: 0.537, green: 0.482, blue: 1.0)
+}
+
+struct ContentView: View {
+    @EnvironmentObject private var manager: DownloadManager
+    @AppStorage(AppSettings.appearanceKey) private var appearance: String = "system"
+    @State private var showAdd = false
+    @State private var showSettings = false
+    @State private var statusFilter: DownloadStatus? = nil
+    @State private var categoryFilter: String? = nil
+    @State private var searchText = ""
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                filterBar
+                list
+            }
+            .navigationTitle("AB Download Manager")
+            .searchable(text: $searchText, prompt: "Search downloads")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button { manager.resumeAll() } label: { Label("Resume all", systemImage: "play.circle") }
+                        Button { manager.pauseAll() } label: { Label("Pause all", systemImage: "pause.circle") }
+                        Divider()
+                        Button(role: .destructive) { manager.clearCompleted() } label: {
+                            Label("Clear completed list", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showAdd = true } label: { Image(systemName: "plus.circle.fill") }
+                        .foregroundStyle(Color.abdm)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if manager.totalSpeed > 0 {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.abdm)
+                        Text("Downloading at \(formatSpeed(manager.totalSpeed))")
+                            .font(.footnote.weight(.semibold))
+                        Spacer()
+                    }
+                    .padding(.horizontal).padding(.vertical, 8)
+                    .background(.ultraThinMaterial)
+                }
+            }
+            .sheet(isPresented: $showAdd) { AddDownloadView() }
+            .sheet(isPresented: $showSettings) { SettingsView() }
+        }
+        .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
+        .tint(Color.abdm)
+    }
+
+    // MARK: Filters (the original's status + category filters)
+
+    private var filterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                chip("All", symbol: "tray.full", selected: statusFilter == nil && categoryFilter == nil) {
+                    statusFilter = nil; categoryFilter = nil
+                }
+                chip("Downloading", symbol: "arrow.down.circle", selected: statusFilter == .downloading) {
+                    statusFilter = statusFilter == .downloading ? nil : .downloading
+                }
+                chip("Paused", symbol: "pause.circle", selected: statusFilter == .paused) {
+                    statusFilter = statusFilter == .paused ? nil : .paused
+                }
+                chip("Completed", symbol: "checkmark.circle", selected: statusFilter == .completed) {
+                    statusFilter = statusFilter == .completed ? nil : .completed
+                }
+                chip("Failed", symbol: "exclamationmark.circle", selected: statusFilter == .failed) {
+                    statusFilter = statusFilter == .failed ? nil : .failed
+                }
+                Divider().frame(height: 22)
+                ForEach(DownloadCategory.all) { category in
+                    chip(category.name, symbol: category.symbol, selected: categoryFilter == category.name) {
+                        categoryFilter = categoryFilter == category.name ? nil : category.name
+                    }
+                }
+            }
+            .padding(.horizontal).padding(.vertical, 8)
+        }
+    }
+
+    private func chip(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(selected ? Color.abdm : Color(.secondarySystemBackground), in: Capsule())
+                .foregroundStyle(selected ? Color.white : Color.primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var filteredItems: [DownloadItem] {
+        manager.items.filter { item in
+            if let statusFilter, item.status != statusFilter { return false }
+            if let categoryFilter, item.categoryName != categoryFilter { return false }
+            if !searchText.isEmpty,
+               !item.filename.localizedCaseInsensitiveContains(searchText),
+               !item.host.localizedCaseInsensitiveContains(searchText) { return false }
+            return true
+        }
+    }
+
+    private var list: some View {
+        Group {
+            if manager.items.isEmpty {
+                ContentUnavailableView("No downloads yet",
+                                       systemImage: "arrow.down.circle",
+                                       description: Text("Tap + to add a link. Files download in parts with multiple connections, like the original AB Download Manager."))
+            } else if filteredItems.isEmpty {
+                ContentUnavailableView.search(text: searchText)
+            } else {
+                List {
+                    ForEach(filteredItems) { item in
+                        NavigationLink {
+                            DownloadDetailView(itemID: item.id)
+                        } label: {
+                            DownloadRow(item: item)
+                        }
+                        .swipeActions(edge: .trailing) {
+                            Button(role: .destructive) { manager.delete(item) } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                        }
+                        .swipeActions(edge: .leading) {
+                            if item.status == .downloading || item.status == .queued {
+                                Button { manager.pause(item) } label: { Label("Pause", systemImage: "pause.fill") }
+                                    .tint(.orange)
+                            } else if item.status == .paused || item.status == .failed {
+                                Button { manager.resume(item) } label: { Label("Resume", systemImage: "play.fill") }
+                                    .tint(.green)
+                            }
+                        }
+                    }
+                }
+                .listStyle(.plain)
+            }
+        }
+    }
+}
+
+// MARK: - Row
+
+struct DownloadRow: View {
+    let item: DownloadItem
+    @EnvironmentObject private var manager: DownloadManager
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: item.category.symbol)
+                .font(.title3)
+                .foregroundStyle(Color.abdm)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.filename)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                SegmentProgressView(item: item)
+                Text(statusLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            actionButton
+        }
+        .padding(.vertical, 4)
+    }
+
+    private var statusLine: String {
+        if let phase = item.debridPhase, item.status == .downloading {
+            return phase
+        }
+        switch item.status {
+        case .queued: return "Queued · \(item.host)"
+        case .downloading:
+            var parts: [String] = []
+            if item.isHLS {
+                parts.append("HLS stream")
+            } else if item.totalBytes > 0 {
+                parts.append("\(formatBytes(item.effectiveDownloaded)) of \(formatBytes(item.totalBytes))")
+            } else {
+                parts.append(formatBytes(item.effectiveDownloaded) + " downloaded")
+            }
+            let speed = formatSpeed(item.speedBytesPerSec)
+            if !speed.isEmpty { parts.append(speed) }
+            let eta = formatETA(item.etaSeconds)
+            if !eta.isEmpty { parts.append(eta) }
+            if item.segments.count > 1 { parts.append("\(item.segments.count) parts") }
+            return parts.joined(separator: " · ")
+        case .paused:
+            return item.totalBytes > 0
+                ? "Paused · \(formatBytes(item.effectiveDownloaded)) of \(formatBytes(item.totalBytes))"
+                : "Paused"
+        case .completed:
+            return "Completed · \(formatBytes(item.totalBytes)) · \(item.category.name)"
+        case .failed:
+            return item.errorMessage ?? "Failed"
+        }
+    }
+
+    @ViewBuilder
+    private var actionButton: some View {
+        switch item.status {
+        case .downloading, .queued:
+            Button { manager.pause(item) } label: {
+                Image(systemName: "pause.circle.fill").font(.title2)
+            }.buttonStyle(.plain).foregroundStyle(.orange)
+        case .paused:
+            Button { manager.resume(item) } label: {
+                Image(systemName: "play.circle.fill").font(.title2)
+            }.buttonStyle(.plain).foregroundStyle(.green)
+        case .failed:
+            Button { manager.retry(item) } label: {
+                Image(systemName: "arrow.clockwise.circle.fill").font(.title2)
+            }.buttonStyle(.plain).foregroundStyle(Color.abdm)
+        case .completed:
+            Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
+        }
+    }
+}
+
+/// The segmented progress bar: each part of the download gets its
+/// own slice, filled by that part's progress (the original shows
+/// per-part progress the same way).
+struct SegmentProgressView: View {
+    let item: DownloadItem
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(spacing: 2) {
+                if item.isHLS || item.segments.isEmpty {
+                    Capsule()
+                        .fill(Color(.tertiarySystemFill))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.abdm)
+                                .frame(width: geo.size.width * item.fraction)
+                        }
+                } else {
+                    ForEach(Array(item.segments.enumerated()), id: \.offset) { _, seg in
+                        Capsule()
+                            .fill(Color(.tertiarySystemFill))
+                            .overlay(alignment: .leading) {
+                                GeometryReader { inner in
+                                    Capsule().fill(Color.abdm)
+                                        .frame(width: inner.size.width * segmentFraction(seg))
+                                }
+                            }
+                    }
+                }
+            }
+        }
+        .frame(height: 6)
+    }
+
+    private func segmentFraction(_ seg: SegmentInfo) -> Double {
+        guard seg.length > 0 else { return seg.downloaded > 0 ? 1 : 0 }
+        return min(1, Double(seg.downloaded) / Double(seg.length))
+    }
+}
+
+// MARK: - Add download (single + batch, like the original)
+
+struct AddDownloadView: View {
+    @EnvironmentObject private var manager: DownloadManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var linksText = ""
+    @State private var filename = ""
+    @State private var connections: Int = AppSettings.connections
+    @State private var useCustomConnections = false
+    @State private var showHeaders = false
+    @State private var userAgent = ""
+    @State private var referer = ""
+    @State private var cookie = ""
+    @State private var authorization = ""
+    @State private var resultNote: String?
+    @State private var ytdlpLink = ""
+    @State private var ytdlpBusy = false
+    @State private var ytdlpError: String?
+    @State private var ytdlpInfo: YTDLPInfo?
+    @State private var ytdlpPicked = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $linksText)
+                        .frame(height: 110)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                } header: {
+                    Text("Links")
+                } footer: {
+                    Text("One link per line for a batch download. Links are http(s) file links; .m3u8 links download as HLS streams and are saved as MP4.")
+                }
+                Section("File name (single link only)") {
+                    TextField("Leave empty to use the server's name", text: $filename)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                }
+                Section {
+                    Toggle("Custom connections for these downloads", isOn: $useCustomConnections)
+                    if useCustomConnections {
+                        Stepper("Connections: \(connections)", value: $connections, in: 1...32)
+                    }
+                } footer: {
+                    Text("More connections split the file into more parts downloading at once. Default is \(AppSettings.connections) (Settings). Servers without range support download in a single stream.")
+                }
+                Section {
+                    DisclosureGroup("Request headers", isExpanded: $showHeaders) {
+                        TextField("User-Agent", text: $userAgent).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        TextField("Referer", text: $referer).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        TextField("Cookie", text: $cookie).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        TextField("Authorization", text: $authorization).autocorrectionDisabled().textInputAutocapitalization(.never)
+                    }
+                } footer: {
+                    Text("For links that need them (the original calls these the download's HTTP credentials). Sent only with this download's requests.")
+                }
+                if let resultNote {
+                    Section { Text(resultNote).font(.footnote).foregroundStyle(.secondary) }
+                }
+                ytdlpSection
+            }
+            .sheet(item: $ytdlpInfo, onDismiss: {
+                if ytdlpPicked { dismiss() }
+            }) { info in
+                YTDLPFormatPicker(info: info) { format in
+                    let name = sanitizeFilename(info.title) + "." + format.ext
+                    manager.addURLs(text: format.url.absoluteString, customFilename: name)
+                    ytdlpPicked = true
+                }
+            }
+            .navigationTitle("New download")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Add") { add() }
+                        .disabled(linksText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .onAppear {
+                if let clip = UIPasteboard.general.string,
+                   clip.hasPrefix("http"), linksText.isEmpty {
+                    linksText = clip
+                }
+            }
+        }
+    }
+
+    private func add() {
+        var headers: [String: String] = [:]
+        if !userAgent.isEmpty { headers["User-Agent"] = userAgent }
+        if !referer.isEmpty { headers["Referer"] = referer }
+        if !cookie.isEmpty { headers["Cookie"] = cookie }
+        if !authorization.isEmpty { headers["Authorization"] = authorization }
+        let (added, invalid) = manager.addURLs(
+            text: linksText, customFilename: filename,
+            headers: headers,
+            connections: useCustomConnections ? connections : nil)
+        if added > 0 && invalid == 0 {
+            dismiss()
+        } else {
+            resultNote = "Added \(added)." + (invalid > 0 ? " \(invalid) line(s) weren't valid http(s) links." : "")
+            if added > 0 { linksText = "" }
+        }
+    }
+}
+
+// MARK: - Detail (parts, checksum, actions)
+
+struct DownloadDetailView: View {
+    let itemID: UUID
+    @EnvironmentObject private var manager: DownloadManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var showShare = false
+    @State private var showDeleteConfirm = false
+    @State private var checksumMD5: String?
+    @State private var checksumSHA: String?
+    @State private var checksumBusy = false
+    @State private var expectedChecksum = ""
+    @State private var checksumVerdict: String?
+
+    private var item: DownloadItem? { manager.items.first { $0.id == itemID } }
+
+    var body: some View {
+        Group {
+            if let item {
+                List {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label(item.filename, systemImage: item.category.symbol)
+                                .font(.headline)
+                            SegmentProgressView(item: item)
+                            Text(detailStatus(item))
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    Section("Download") {
+                        LabeledContent("Source", value: item.host)
+                        if let via = item.viaDebrid {
+                            LabeledContent("Via", value: via)
+                        } else if item.isTelegram == true {
+                            LabeledContent("Via", value: "Telegram (public post)")
+                        }
+                        LabeledContent("Category", value: item.category.name)
+                        LabeledContent("Size", value: item.totalBytes > 0 ? formatBytes(item.totalBytes) : "Unknown")
+                        if item.isHLS {
+                            LabeledContent("Type", value: "HLS stream (saved as MP4)")
+                        } else if item.probed {
+                            LabeledContent("Parts", value: "\(item.segments.count)")
+                            LabeledContent("Range support", value: item.supportsRanges ? "Yes" : "No (single stream)")
+                        }
+                        if !item.headers.isEmpty {
+                            LabeledContent("Custom headers", value: "\(item.headers.count)")
+                        }
+                    }
+                    if !item.isHLS && item.segments.count > 1 {
+                        Section("Parts") {
+                            ForEach(Array(item.segments.enumerated()), id: \.offset) { index, seg in
+                                HStack {
+                                    Text("Part \(index + 1)").font(.footnote)
+                                    Spacer()
+                                    Text("\(formatBytes(seg.downloaded)) / \(seg.length > 0 ? formatBytes(seg.length) : "—")")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                    Image(systemName: seg.isDone ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(seg.isDone ? .green : .secondary)
+                                }
+                            }
+                        }
+                    }
+                    if item.status == .completed {
+                        Section {
+                            Button { showShare = true } label: {
+                                Label("Open / share file", systemImage: "square.and.arrow.up")
+                            }
+                            checksumButton(item)
+                            if let checksumMD5 {
+                                LabeledContent("MD5", value: checksumMD5).font(.footnote)
+                            }
+                            if let checksumSHA {
+                                LabeledContent("SHA-256", value: checksumSHA).font(.footnote)
+                            }
+                            if checksumMD5 != nil {
+                                TextField("Paste an expected MD5 or SHA-256 to verify", text: $expectedChecksum)
+                                    .autocorrectionDisabled().textInputAutocapitalization(.never)
+                                    .onSubmit { verify() }
+                                if let checksumVerdict {
+                                    Text(checksumVerdict).font(.footnote)
+                                        .foregroundStyle(checksumVerdict.hasPrefix("Match") ? .green : .red)
+                                }
+                            }
+                        } header: {
+                            Text("File")
+                        } footer: {
+                            Text("Saved in Files, under ABDM / Downloads / \(item.category.name). The original app has a checksum tool too; here it lives on the finished file.")
+                        }
+                    }
+                    Section {
+                        actionButtons(item)
+                    }
+                    if let error = item.errorMessage, item.status == .failed {
+                        Section("Error") {
+                            Text(error).font(.footnote).foregroundStyle(.red)
+                        }
+                    }
+                    Section("Link") {
+                        Text(item.urlString)
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                }
+                .navigationTitle("Download")
+                .navigationBarTitleDisplayMode(.inline)
+                .sheet(isPresented: $showShare) {
+                    ShareSheet(url: manager.finalURL(for: item))
+                }
+                .alert("Delete this download?", isPresented: $showDeleteConfirm) {
+                    Button("Delete", role: .destructive) {
+                        manager.delete(item)
+                        dismiss()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("The partial or finished file is removed too.")
+                }
+            } else {
+                ContentUnavailableView("Removed", systemImage: "trash")
+            }
+        }
+    }
+
+    private func detailStatus(_ item: DownloadItem) -> String {
+        switch item.status {
+        case .queued: return "Queued"
+        case .downloading:
+            var s = "Downloading"
+            let speed = formatSpeed(item.speedBytesPerSec)
+            if !speed.isEmpty { s += " · \(speed)" }
+            let eta = formatETA(item.etaSeconds)
+            if !eta.isEmpty { s += " · \(eta)" }
+            if item.totalBytes > 0 { s += " · \(Int(item.fraction * 100))%" }
+            return s
+        case .paused: return "Paused · \(Int(item.fraction * 100))%"
+        case .completed: return "Completed"
+        case .failed: return "Failed"
+        }
+    }
+
+    @ViewBuilder
+    private func actionButtons(_ item: DownloadItem) -> some View {
+        if item.status == .downloading || item.status == .queued {
+            Button { manager.pause(item) } label: { Label("Pause", systemImage: "pause.fill") }
+        }
+        if item.status == .paused {
+            Button { manager.resume(item) } label: { Label("Resume", systemImage: "play.fill") }
+        }
+        if item.status == .failed {
+            Button { manager.retry(item) } label: { Label("Retry", systemImage: "arrow.clockwise") }
+        }
+        Button(role: .destructive) { showDeleteConfirm = true } label: {
+            Label("Delete download", systemImage: "trash")
+        }
+    }
+
+    private func checksumButton(_ item: DownloadItem) -> some View {
+        Button {
+            checksumBusy = true
+            let url = manager.finalURL(for: item)
+            Task.detached {
+                let md5 = Self.hashFile(url: url, md5: true)
+                let sha = Self.hashFile(url: url, md5: false)
+                await MainActor.run {
+                    checksumMD5 = md5
+                    checksumSHA = sha
+                    checksumBusy = false
+                }
+            }
+        } label: {
+            HStack {
+                Label("Compute checksum", systemImage: "number.hash")
+                if checksumBusy { Spacer(); ProgressView() }
+            }
+        }
+        .disabled(checksumBusy)
+    }
+
+    private func verify() {
+        let expected = expectedChecksum.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !expected.isEmpty else { return }
+        if expected == checksumMD5?.lowercased() || expected == checksumSHA?.lowercased() {
+            checksumVerdict = "Match: the file's checksum equals the expected value."
+        } else {
+            checksumVerdict = "No match: the file's checksum differs from the expected value."
+        }
+    }
+
+    private static func hashFile(url: URL, md5: Bool) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var md5Hasher = Insecure.MD5()
+        var shaHasher = SHA256()
+        while true {
+            let chunk = (try? handle.read(upToCount: 1_048_576)) ?? nil
+            guard let chunk, !chunk.isEmpty else { break }
+            if md5 { md5Hasher.update(data: chunk) } else { shaHasher.update(data: chunk) }
+        }
+        if md5 {
+            return md5Hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        }
+        return shaHasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+extension AddDownloadView {
+    var ytdlpSection: some View {
+        Section {
+            TextField("Video page link (YouTube, etc.)", text: $ytdlpLink)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            Button {
+                ytdlpBusy = true
+                ytdlpError = nil
+                let link = ytdlpLink
+                Task {
+                    do {
+                        ytdlpInfo = try await YTDLPClient.info(pageURL: link)
+                    } catch {
+                        ytdlpError = (error as? YTDLPError)?.errorDescription ?? error.localizedDescription
+                    }
+                    ytdlpBusy = false
+                }
+            } label: {
+                HStack {
+                    Text("Get formats")
+                    if ytdlpBusy { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(ytdlpLink.trimmingCharacters(in: .whitespaces).isEmpty || ytdlpBusy)
+            if let ytdlpError {
+                Text(ytdlpError).font(.footnote).foregroundStyle(.red)
+            }
+        } header: {
+            Text("Video sites (YT-DLP)")
+        } footer: {
+            Text("Video sites are handled by your yt-dlp server (set it in Settings): it reads the page and lists real formats, then the file downloads in ABDM's own engine. Telegram public post links (t.me/channel/123) can just be pasted in Links above.")
+        }
+    }
+}
+
+struct YTDLPFormatPicker: View {
+    let info: YTDLPInfo
+    let onPick: (YTDLPFormat) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(info.formats) { format in
+                        Button {
+                            onPick(format)
+                            dismiss()
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(format.label) · \(format.ext.uppercased())")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Text(format.note)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let size = format.sizeBytes {
+                                    Text(formatBytes(size)).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.abdm)
+                            }
+                        }
+                    }
+                } header: {
+                    Text(info.title).lineLimit(2)
+                } footer: {
+                    Text("Video + audio formats are complete files. Video-only and audio-only formats download as separate files (iOS can't merge them without re-encoding).")
+                }
+            }
+            .navigationTitle("Choose format")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button("Cancel") { dismiss() }
+            }
+        }
+    }
+}
+
+struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
