@@ -356,11 +356,37 @@ final class DownloadManager: ObservableObject {
         } else if current.isHLS {
             startHLS(current)
         } else if !current.probed {
-            Task { await probeAndStart(current) }
+            if current.debridService == nil {
+                // Auto debrid routing: check the link against the
+                // saved, verified services right now (with fresh
+                // hoster lists), not only when the link was added.
+                Task { await routeViaDebridIfSupported(current) }
+            } else {
+                Task { await probeAndStart(current) }
+            }
         } else {
             startRunner(current)
         }
         updateIdleTimer()
+    }
+
+    /// Start-time debrid check: if any saved verified service
+    /// supports this link's host, route the download through it;
+    /// otherwise download directly.
+    private func routeViaDebridIfSupported(_ item: DownloadItem) async {
+        guard let host = URL(string: item.urlString)?.host,
+              let service = await DebridStore.shared.refreshedService(forHost: host) else {
+            await probeAndStart(item)
+            return
+        }
+        guard let idx = items.firstIndex(where: { $0.id == item.id }),
+              items[idx].status == .downloading else { return }
+        items[idx].viaDebrid = service.displayName
+        items[idx].debridService = service.rawValue
+        items[idx].originalURLString = item.urlString
+        items[idx].debridResolved = false
+        saveState()
+        await resolveDebridAndStart(items[idx])
     }
 
     /// Magnets and .torrent files: the debrid service fetches the
@@ -475,6 +501,16 @@ final class DownloadManager: ObservableObject {
             guard let idx = items.firstIndex(where: { $0.id == item.id }),
                   items[idx].status == .downloading else { return }
             items[idx].debridPhase = nil
+            // Try the next saved service that supports this host
+            // before falling back to a direct download.
+            if let host = original.host,
+               let next = await DebridStore.shared.refreshedService(forHost: host, excluding: serviceID) {
+                items[idx].viaDebrid = next.displayName
+                items[idx].debridService = next.rawValue
+                saveState()
+                await resolveDebridAndStart(items[idx])
+                return
+            }
             items[idx].viaDebrid = nil
             items[idx].debridService = nil
             items[idx].originalURLString = nil

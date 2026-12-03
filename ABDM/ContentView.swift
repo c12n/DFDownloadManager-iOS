@@ -15,6 +15,8 @@ struct ContentView: View {
     @State private var statusFilter: DownloadStatus? = nil
     @State private var categoryFilter: String? = nil
     @State private var searchText = ""
+    @State private var shareItem: DownloadItem?
+    @State private var vlcItem: DownloadItem?
 
     var body: some View {
         NavigationStack {
@@ -59,6 +61,12 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
             .sheet(isPresented: $showSettings) { SettingsView() }
+            .sheet(item: $shareItem) { item in
+                ShareSheet(url: manager.finalURL(for: item))
+            }
+            .sheet(item: $vlcItem) { item in
+                DocumentOpener(url: manager.finalURL(for: item))
+            }
         }
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
         .tint(Color.abdm)
@@ -106,6 +114,29 @@ struct ContentView: View {
         .buttonStyle(.plain)
     }
 
+    // MARK: Completed-download actions (long-press menu)
+
+    private var vlcInstalled: Bool {
+        UIApplication.shared.canOpenURL(URL(string: "vlc://")!)
+    }
+
+    private func isVideo(_ item: DownloadItem) -> Bool {
+        if item.isHLS || item.categoryName == DownloadCategory.videos.name { return true }
+        let videoExts: Set<String> = ["mp4", "mkv", "mov", "m4v", "webm", "avi", "ts",
+                                      "m2ts", "mpg", "mpeg", "wmv", "flv", "3gp", "rmvb"]
+        return videoExts.contains((item.filename as NSString).pathExtension.lowercased())
+    }
+
+    /// Opens the Files app at the file's location (the file lives in
+    /// the app's Files-visible Downloads folder).
+    private func openInFiles(_ item: DownloadItem) {
+        let fileURL = manager.finalURL(for: item)
+        let encoded = fileURL.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileURL.path
+        if let filesURL = URL(string: "shareddocuments://\(encoded)") {
+            UIApplication.shared.open(filesURL)
+        }
+    }
+
     private var filteredItems: [DownloadItem] {
         manager.items.filter { item in
             if let statusFilter, item.status != statusFilter { return false }
@@ -132,6 +163,33 @@ struct ContentView: View {
                             DownloadDetailView(itemID: item.id)
                         } label: {
                             DownloadRow(item: item)
+                        }
+                        .contextMenu {
+                            if item.status == .completed {
+                                Button {
+                                    openInFiles(item)
+                                } label: {
+                                    Label("Open in Files", systemImage: "folder")
+                                }
+                                if isVideo(item) && vlcInstalled {
+                                    Button {
+                                        vlcItem = item
+                                    } label: {
+                                        Label("Open in VLC", systemImage: "play.rectangle")
+                                    }
+                                }
+                                Button {
+                                    shareItem = item
+                                } label: {
+                                    Label("Share", systemImage: "square.and.arrow.up")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    manager.delete(item)
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                            }
                         }
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { manager.delete(item) } label: {
@@ -668,6 +726,58 @@ struct YTDLPFormatPicker: View {
             .toolbar {
                 Button("Cancel") { dismiss() }
             }
+        }
+    }
+}
+
+/// Presents the system "Open in..." menu for a file. This is the
+/// only sandbox-safe way to hand a file to another app (the system
+/// copies it into the receiving app): used for "Open in VLC", where
+/// VLC appears in the menu when installed.
+struct DocumentOpener: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        OpenerRepresentable(url: url) { dismiss() }
+            .ignoresSafeArea()
+    }
+
+    private struct OpenerRepresentable: UIViewControllerRepresentable {
+        let url: URL
+        let onFinish: () -> Void
+
+        func makeUIViewController(context: Context) -> OpenerController {
+            let controller = OpenerController()
+            controller.targetURL = url
+            controller.onFinish = onFinish
+            return controller
+        }
+        func updateUIViewController(_ uiViewController: OpenerController, context: Context) {}
+    }
+
+    final class OpenerController: UIViewController, UIDocumentInteractionControllerDelegate {
+        var targetURL: URL?
+        var onFinish: (() -> Void)?
+        private var interaction: UIDocumentInteractionController?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard let targetURL, interaction == nil else { return }
+            let dic = UIDocumentInteractionController(url: targetURL)
+            dic.delegate = self
+            interaction = dic
+            if !dic.presentOpenInMenu(from: view.bounds, in: view, animated: true) {
+                onFinish?()
+            }
+        }
+
+        func documentInteractionControllerDidDismissOpenInMenu(_ controller: UIDocumentInteractionController) {
+            onFinish?()
+        }
+        func documentInteractionController(_ controller: UIDocumentInteractionController,
+                                           didEndSendingToApplication application: String?) {
+            onFinish?()
         }
     }
 }

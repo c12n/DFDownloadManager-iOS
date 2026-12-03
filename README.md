@@ -17,7 +17,7 @@
   📥 <a href="https://github.com/c12n/ABDownloadManager-iOS/releases/latest"><b>Download the latest release</b></a> · 🐛 <a href="https://github.com/c12n/ABDownloadManager-iOS/issues"><b>Report an issue</b></a> · ⬆️ <a href="https://github.com/amir1376/ab-download-manager"><b>Original project</b></a>
 </p>
 
-`v0.1.0` · First release: the full download engine and feature set below.
+`v0.2.0` · Long-press menu on completed downloads, automatic debrid routing at download start, and a fastest-speed profile (16 connections by default).
 
 > [!NOTE]
 > **Unofficial port.** This is an independent iOS port of [AB Download Manager](https://github.com/amir1376/ab-download-manager) by Amir Hossein Ghasemi and contributors. It is not affiliated with the original project. The original is Apache License 2.0, and this port keeps that license and credit. See [CREDITS.md](CREDITS.md).

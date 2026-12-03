@@ -127,10 +127,11 @@ enum AppSettings {
     static let speedLimitKey = "speedLimitBytesPerSec"
     static let appearanceKey = "appearance"
 
-    /// AB Download Manager's default thread count is 8.
+    /// Default thread count: 16 (the fastest-speed profile; the
+    /// original AB Download Manager defaults to 8, adjustable 1 to 32).
     static var connections: Int {
         let v = UserDefaults.standard.integer(forKey: connectionsKey)
-        return v == 0 ? 8 : min(32, max(1, v))
+        return v == 0 ? 16 : min(32, max(1, v))
     }
     /// AB Download Manager's default max concurrent downloads is 3.
     static var maxSimultaneous: Int {

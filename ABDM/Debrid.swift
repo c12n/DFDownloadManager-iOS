@@ -119,16 +119,25 @@ final class DebridStore: ObservableObject {
     // MARK: Host matching
 
     /// The verified service that should fetch this host, if any.
-    func service(forHost host: String) -> DebridServiceID? {
+    func service(forHost host: String, excluding excluded: DebridServiceID? = nil) -> DebridServiceID? {
         let host = host.lowercased()
         guard !host.isEmpty else { return nil }
-        for id in DebridServiceID.priority where verified[id] == true {
+        for id in DebridServiceID.priority where verified[id] == true && id != excluded {
             guard let domains = hostsCache[id], !domains.isEmpty else { continue }
             if domains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
                 return id
             }
         }
         return nil
+    }
+
+    /// Same check, but refreshes any stale or missing hoster lists
+    /// first, so a link is always matched against the current saved
+    /// services (used when a download starts, not just when it is
+    /// added).
+    func refreshedService(forHost host: String, excluding excluded: DebridServiceID? = nil) async -> DebridServiceID? {
+        await refreshStaleLists()
+        return service(forHost: host, excluding: excluded)
     }
 
     private func saveHosts(_ domains: Set<String>, for id: DebridServiceID) {

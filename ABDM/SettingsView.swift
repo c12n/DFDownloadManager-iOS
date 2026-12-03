@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(AppSettings.connectionsKey) private var connections: Int = 8
+    @AppStorage(AppSettings.connectionsKey) private var connections: Int = 16
     @AppStorage(AppSettings.maxSimultaneousKey) private var maxSimultaneous: Int = 3
     @AppStorage(AppSettings.speedLimitKey) private var speedLimit: Int = 0
     @AppStorage(AppSettings.wifiOnlyKey) private var wifiOnly: Bool = false
@@ -48,6 +48,18 @@ struct SettingsView: View {
 
     private var downloadsSection: some View {
         Section {
+            Button {
+                // Fastest-speed profile: most parallel parts per file,
+                // a few files at once so they do not split bandwidth,
+                // no speed limit, no Wi-Fi restriction.
+                connections = 16
+                maxSimultaneous = 3
+                speedLimit = 0
+                wifiOnly = false
+            } label: {
+                Label("Fastest speed", systemImage: "bolt.fill")
+                    .font(.subheadline.weight(.semibold))
+            }
             Stepper("Connections per download: \(connections)", value: $connections, in: 1...32)
             Stepper("Downloads at once: \(maxSimultaneous)", value: $maxSimultaneous, in: 1...10)
             Picker("Speed limit", selection: $speedLimit) {
@@ -60,7 +72,7 @@ struct SettingsView: View {
         } header: {
             Text("Downloads")
         } footer: {
-            Text("Defaults match the original: 8 connections per download, 3 downloads at once, no speed limit. Connections only help when the server supports range requests; otherwise a download runs in a single stream. The speed limit paces all running downloads together.")
+            Text("Fastest speed sets 16 connections per download, 3 downloads at once, no speed limit and no Wi-Fi restriction. (The original AB Download Manager defaults to 8 connections; raise it to 32 here if a server allows it.) Connections only help when the server supports range requests; otherwise a download runs in a single stream. The speed limit paces all running downloads together.")
         }
     }
 
@@ -112,7 +124,7 @@ struct SettingsView: View {
 
     private var aboutSection: some View {
         Section {
-            LabeledContent("Version", value: "0.1.0 (1)")
+            LabeledContent("Version", value: "0.2.0 (2)")
             Link(destination: URL(string: "https://github.com/amir1376/ab-download-manager")!) {
                 HStack {
                     Text("Original project")
