@@ -84,3 +84,7 @@ Open `DFDM.xcodeproj` in Xcode, pick your signing team, and build. The app targe
 ## 📄 License
 
 Apache License 2.0. See [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md). Copyright (c) 2026 c12n Apps for this fork's code; the original project remains under its authors' copyright.
+
+---
+
+<p align="center">This fork was made using the assistance of Claude Code &amp; ChatGPT Codex.</p>
