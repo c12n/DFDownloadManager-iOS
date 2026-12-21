@@ -9,8 +9,28 @@ struct SegmentInfo: Codable, Equatable {
     var start: Int64
     var end: Int64
     var downloaded: Int64 = 0
+    /// In-flight bytes for display only; never persisted.
+    var liveDownloaded: Int64 = 0
     var length: Int64 { end >= 0 ? (end - start + 1) : -1 }
     var isDone: Bool { end >= 0 && downloaded >= length }
+    var displayDownloaded: Int64 { max(downloaded, liveDownloaded) }
+
+    enum CodingKeys: String, CodingKey { case start, end, downloaded }
+    init(start: Int64, end: Int64, downloaded: Int64 = 0) {
+        self.start = start; self.end = end; self.downloaded = downloaded
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        start = try c.decodeIfPresent(Int64.self, forKey: .start) ?? 0
+        end = try c.decodeIfPresent(Int64.self, forKey: .end) ?? -1
+        downloaded = try c.decodeIfPresent(Int64.self, forKey: .downloaded) ?? 0
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(start, forKey: .start)
+        try c.encode(end, forKey: .end)
+        try c.encode(downloaded, forKey: .downloaded)
+    }
 }
 
 /// File categories, mirroring AB Download Manager's defaults
@@ -92,6 +112,19 @@ struct DownloadItem: Identifiable, Codable {
     /// the post's public embed page at start (the TDL route).
     var isTelegram: Bool? = nil
     var telegramResolved: Bool? = nil
+    /// Host the custom headers were entered for; they are only ever
+    /// sent to that host (never to a resolved CDN/debrid host).
+    var headersHost: String? = nil
+    /// Representation validators from the probe, for If-Range.
+    var etag: String? = nil
+    var lastModified: String? = nil
+    /// Already a direct media link (yt-dlp pick): skip debrid routing.
+    var directOnly: Bool? = nil
+    /// Stable identity of this file inside a multi-file debrid set
+    /// (its filename), so a restart re-requests only this file.
+    var debridFileKey: String? = nil
+    /// Earliest time an automatic retry may start.
+    var retryAfter: Date? = nil
 
     /// Bytes the engine reports in flight; segment counters only
     /// advance when a whole segment lands, so live progress is
@@ -102,6 +135,112 @@ struct DownloadItem: Identifiable, Codable {
     /// HLS progress 0...1 (the stream's total size is not knowable
     /// up front, so HLS items report a fraction instead of bytes).
     var hlsFraction: Double = 0
+
+    // Tolerant decoding: every field falls back to its default, so
+    // adding a field in a future version never wipes the queue.
+    // Headers and transient speed fields are not persisted here at
+    // all (headers live in the Keychain, keyed by item id).
+    enum CodingKeys: String, CodingKey {
+        case id, urlString, filename, totalBytes, status, errorMessage, createdAt
+        case segments, probed, supportsRanges, rangeFallbackTried, autoRetried
+        case categoryName, connectionsOverride, isHLS, customName
+        case viaDebrid, debridService, originalURLString, debridResolved
+        case debridPhase, isMagnet, isTorrentFile, isTelegram, telegramResolved
+        case headersHost, etag, lastModified, directOnly, debridFileKey, retryAfter
+        case transientBytes, hlsFraction
+    }
+    init(id: UUID = UUID(), urlString: String, filename: String) {
+        self.id = id; self.urlString = urlString; self.filename = filename
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        urlString = try c.decodeIfPresent(String.self, forKey: .urlString) ?? ""
+        filename = try c.decodeIfPresent(String.self, forKey: .filename) ?? "download"
+        totalBytes = try c.decodeIfPresent(Int64.self, forKey: .totalBytes) ?? -1
+        status = try c.decodeIfPresent(DownloadStatus.self, forKey: .status) ?? .queued
+        errorMessage = try c.decodeIfPresent(String.self, forKey: .errorMessage)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        segments = try c.decodeIfPresent([SegmentInfo].self, forKey: .segments) ?? []
+        probed = try c.decodeIfPresent(Bool.self, forKey: .probed) ?? false
+        supportsRanges = try c.decodeIfPresent(Bool.self, forKey: .supportsRanges) ?? false
+        rangeFallbackTried = try c.decodeIfPresent(Bool.self, forKey: .rangeFallbackTried) ?? false
+        autoRetried = try c.decodeIfPresent(Bool.self, forKey: .autoRetried)
+        categoryName = try c.decodeIfPresent(String.self, forKey: .categoryName) ?? DownloadCategory.other.name
+        connectionsOverride = try c.decodeIfPresent(Int.self, forKey: .connectionsOverride)
+        isHLS = try c.decodeIfPresent(Bool.self, forKey: .isHLS) ?? false
+        customName = try c.decodeIfPresent(Bool.self, forKey: .customName)
+        viaDebrid = try c.decodeIfPresent(String.self, forKey: .viaDebrid)
+        debridService = try c.decodeIfPresent(String.self, forKey: .debridService)
+        originalURLString = try c.decodeIfPresent(String.self, forKey: .originalURLString)
+        debridResolved = try c.decodeIfPresent(Bool.self, forKey: .debridResolved)
+        debridPhase = try c.decodeIfPresent(String.self, forKey: .debridPhase)
+        isMagnet = try c.decodeIfPresent(Bool.self, forKey: .isMagnet)
+        isTorrentFile = try c.decodeIfPresent(Bool.self, forKey: .isTorrentFile)
+        isTelegram = try c.decodeIfPresent(Bool.self, forKey: .isTelegram)
+        telegramResolved = try c.decodeIfPresent(Bool.self, forKey: .telegramResolved)
+        headersHost = try c.decodeIfPresent(String.self, forKey: .headersHost)
+        etag = try c.decodeIfPresent(String.self, forKey: .etag)
+        lastModified = try c.decodeIfPresent(String.self, forKey: .lastModified)
+        directOnly = try c.decodeIfPresent(Bool.self, forKey: .directOnly)
+        debridFileKey = try c.decodeIfPresent(String.self, forKey: .debridFileKey)
+        retryAfter = try c.decodeIfPresent(Date.self, forKey: .retryAfter)
+        transientBytes = try c.decodeIfPresent(Int64.self, forKey: .transientBytes) ?? 0
+        hlsFraction = try c.decodeIfPresent(Double.self, forKey: .hlsFraction) ?? 0
+    }
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(urlString, forKey: .urlString)
+        try c.encode(filename, forKey: .filename)
+        try c.encode(totalBytes, forKey: .totalBytes)
+        try c.encode(status, forKey: .status)
+        try c.encodeIfPresent(errorMessage, forKey: .errorMessage)
+        try c.encode(createdAt, forKey: .createdAt)
+        try c.encode(segments, forKey: .segments)
+        try c.encode(probed, forKey: .probed)
+        try c.encode(supportsRanges, forKey: .supportsRanges)
+        try c.encode(rangeFallbackTried, forKey: .rangeFallbackTried)
+        try c.encodeIfPresent(autoRetried, forKey: .autoRetried)
+        try c.encode(categoryName, forKey: .categoryName)
+        try c.encodeIfPresent(connectionsOverride, forKey: .connectionsOverride)
+        try c.encode(isHLS, forKey: .isHLS)
+        try c.encodeIfPresent(customName, forKey: .customName)
+        try c.encodeIfPresent(viaDebrid, forKey: .viaDebrid)
+        try c.encodeIfPresent(debridService, forKey: .debridService)
+        try c.encodeIfPresent(originalURLString, forKey: .originalURLString)
+        try c.encodeIfPresent(debridResolved, forKey: .debridResolved)
+        try c.encodeIfPresent(debridPhase, forKey: .debridPhase)
+        try c.encodeIfPresent(isMagnet, forKey: .isMagnet)
+        try c.encodeIfPresent(isTorrentFile, forKey: .isTorrentFile)
+        try c.encodeIfPresent(isTelegram, forKey: .isTelegram)
+        try c.encodeIfPresent(telegramResolved, forKey: .telegramResolved)
+        try c.encodeIfPresent(headersHost, forKey: .headersHost)
+        try c.encodeIfPresent(etag, forKey: .etag)
+        try c.encodeIfPresent(lastModified, forKey: .lastModified)
+        try c.encodeIfPresent(directOnly, forKey: .directOnly)
+        try c.encodeIfPresent(debridFileKey, forKey: .debridFileKey)
+        try c.encodeIfPresent(retryAfter, forKey: .retryAfter)
+        try c.encode(transientBytes, forKey: .transientBytes)
+        try c.encode(hlsFraction, forKey: .hlsFraction)
+    }
+
+    /// Headers that may be sent to `url`: only to the host they were
+    /// entered for, and credentials never over plain http.
+    func headers(for url: URL) -> [String: String] {
+        guard !headers.isEmpty else { return [:] }
+        let host = url.host?.lowercased() ?? ""
+        var out: [String: String] = [:]
+        for (field, value) in headers {
+            let lower = field.lowercased()
+            if lower == "user-agent" { out[field] = value; continue }
+            guard let bound = headersHost?.lowercased(), bound == host else { continue }
+            if url.scheme?.lowercased() != "https",
+               ["cookie", "authorization"].contains(lower) { continue }
+            out[field] = value
+        }
+        return out
+    }
 
     var host: String { URL(string: urlString)?.host ?? "" }
     var category: DownloadCategory { DownloadCategory.named(categoryName) }
@@ -158,12 +297,14 @@ func formatBytes(_ bytes: Int64) -> String {
 }
 
 func formatSpeed(_ bps: Double) -> String {
-    if bps <= 0 { return "" }
+    guard bps.isFinite, bps > 0, bps < Double(Int64.max) else { return "" }
     return ByteCountFormatter.string(fromByteCount: Int64(bps), countStyle: .file) + "/s"
 }
 
 func formatETA(_ seconds: Double) -> String {
-    if seconds < 0 || !seconds.isFinite { return "" }
+    // Bounded well below Int.max: a stalled download's ETA grows
+    // without limit and Int(seconds) would trap.
+    guard seconds.isFinite, seconds >= 0, seconds < 86_400 * 365 else { return "" }
     let s = Int(seconds.rounded())
     if s < 60 { return "\(s)s left" }
     if s < 3600 { return "\(s / 60)m \(s % 60)s left" }
@@ -173,6 +314,36 @@ func formatETA(_ seconds: Double) -> String {
 func sanitizeFilename(_ name: String) -> String {
     var n = name.trimmingCharacters(in: .whitespacesAndNewlines)
     for bad in ["/", ":", "\\", "\0"] { n = n.replacingOccurrences(of: bad, with: "_") }
-    if n.isEmpty || n == "." || n == ".." { n = "download" }
+    // Strip control and bidirectional-override characters.
+    n = String(n.unicodeScalars.filter {
+        !CharacterSet.controlCharacters.contains($0) &&
+        !(0x202A...0x202E).contains($0.value) && !(0x2066...0x2069).contains($0.value)
+    })
+    while n.hasPrefix(".") { n.removeFirst() }
+    n = n.trimmingCharacters(in: .whitespaces)
+    if n.isEmpty || n == "_" || n == "." || n == ".." { n = "download" }
+    // APFS caps a name at 255 bytes; cap at 200 keeping the extension.
+    if n.utf8.count > 200 {
+        let ext = (n as NSString).pathExtension
+        var base = (n as NSString).deletingPathExtension
+        let suffix = ext.isEmpty ? "" : "." + ext
+        while (base + suffix).utf8.count > 200, !base.isEmpty { base.removeLast() }
+        n = base + suffix
+    }
     return n
+}
+
+/// True for loopback / link-local / RFC1918 / CGNAT hosts, used to
+/// refuse auto-uploading LAN responses to a debrid service.
+func isPrivateHost(_ host: String?) -> Bool {
+    guard let host = host?.lowercased(), !host.isEmpty else { return true }
+    if host == "localhost" || host.hasSuffix(".local") || host == "::1" { return true }
+    let parts = host.split(separator: ".").compactMap { Int($0) }
+    guard parts.count == 4, host.allSatisfy({ $0.isNumber || $0 == "." }) else {
+        return host.contains(":") // bare IPv6 literal: treat as private unless proven otherwise
+    }
+    let (a, b) = (parts[0], parts[1])
+    return a == 10 || a == 127 || (a == 172 && (16...31).contains(b)) ||
+           (a == 192 && b == 168) || (a == 169 && b == 254) ||
+           (a == 100 && (64...127).contains(b)) || a == 0
 }

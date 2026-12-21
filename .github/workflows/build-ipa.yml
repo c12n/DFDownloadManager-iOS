@@ -1,5 +1,8 @@
 name: Build IPA
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [ main ]
@@ -20,6 +23,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Verify project references
+        run: |
+          set -euo pipefail
+          test -f ABDM/ABDM.entitlements
+          test -f ShareExtension/ShareExtension.entitlements
+          grep -q "CODE_SIGN_ENTITLEMENTS = ABDM/ABDM.entitlements" ABDM.xcodeproj/project.pbxproj
+          ! grep -q "Downloader/ABDM.entitlements" ABDM.xcodeproj/project.pbxproj
 
       - name: Show Xcode version
         run: xcodebuild -version

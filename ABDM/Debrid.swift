@@ -8,18 +8,46 @@ import Security
 enum Keychain {
     private static let service = "com.c12n.abdm.debrid"
 
-    static func set(_ value: String, for account: String) {
+    @discardableResult
+    static func set(_ value: String, for account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
-        guard !value.isEmpty else { return }
+        if value.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let update: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
         var attrs = query
-        attrs[kSecValueData as String] = Data(value.utf8)
-        SecItemAdd(attrs as CFDictionary, nil)
+        for (k, v) in update { attrs[k] = v }
+        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
+
+    /// Per-download custom headers, keyed by item id, so they never
+    /// sit in the queue JSON or a backup.
+    static func setHeaders(_ headers: [String: String], for id: UUID) {
+        if headers.isEmpty { set("", for: "headers.\(id.uuidString)"); return }
+        if let data = try? JSONEncoder().encode(headers),
+           let text = String(data: data, encoding: .utf8) {
+            set(text, for: "headers.\(id.uuidString)")
+        }
+    }
+    static func headers(for id: UUID) -> [String: String] {
+        guard let text = get("headers.\(id.uuidString)"),
+              let data = text.data(using: .utf8),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data)
+        else { return [:] }
+        return decoded
+    }
+    static func deleteHeaders(for id: UUID) { set("", for: "headers.\(id.uuidString)") }
 
     static func get(_ account: String) -> String? {
         let query: [String: Any] = [
@@ -62,6 +90,48 @@ enum DebridError: LocalizedError {
     var errorDescription: String? {
         switch self { case .message(let m): return m }
     }
+}
+
+/// Ephemeral session for every provider/probe call: no disk cache,
+/// no shared cookies, so API keys and signed URLs are not retained.
+enum PrivateSession {
+    static let shared: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 60
+        return URLSession(configuration: config)
+    }()
+}
+
+/// Strict application/x-www-form-urlencoded encoding (.urlQueryAllowed
+/// leaves &, = and + raw, which truncates magnets and nested URLs).
+func formEncode(_ value: String) -> String {
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+    return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+}
+
+/// Removes token/key query values from an error string before it is
+/// shown or persisted.
+func scrubSecrets(_ text: String) -> String {
+    var out = text
+    for field in ["token", "key", "apikey", "api_key", "password"] {
+        if let regex = try? NSRegularExpression(pattern: "(?i)(\\b\(field)=)[^&\\s]+") {
+            out = regex.stringByReplacingMatches(
+                in: out, range: NSRange(out.startIndex..., in: out),
+                withTemplate: "$1<redacted>")
+        }
+    }
+    return out
+}
+
+func clampPercent(_ value: Double?, scale: Double = 1) -> Int? {
+    guard let value, value.isFinite else { return nil }
+    let scaled = value * scale
+    guard scaled.isFinite, scaled >= -1000, scaled <= 100_000 else { return nil }
+    return min(100, max(0, Int(scaled.rounded())))
 }
 
 // MARK: - Store
@@ -174,6 +244,12 @@ final class DebridStore: ObservableObject {
         defer { testing = nil }
         do {
             let label = try await checkAccount(id, key: key)
+            // The key may have been replaced while the test ran; a
+            // result for the old key must not verify the new one.
+            guard self.key(for: id) == key else {
+                lastError[id] = "The key changed while testing. Tap Test again."
+                return false
+            }
             setVerified(true, for: id)
             accountLabel[id] = label
             UserDefaults.standard.set(label, forKey: "debrid.account.\(id.rawValue)")
@@ -181,7 +257,7 @@ final class DebridStore: ObservableObject {
             return true
         } catch {
             setVerified(false, for: id)
-            lastError[id] = (error as? DebridError)?.errorDescription ?? error.localizedDescription
+            lastError[id] = scrubSecrets((error as? DebridError)?.errorDescription ?? error.localizedDescription)
             return false
         }
     }
@@ -211,7 +287,10 @@ final class DebridStore: ObservableObject {
             let json = try JSON(data)
             let name = (json["username"] as? String) ?? "Real-Debrid account"
             let type = (json["type"] as? String) ?? ""
-            return type == "premium" ? "\(name) · Premium" : "\(name) · free account (hoster links need Premium)"
+            guard type == "premium" else {
+                throw DebridError.message("Real-Debrid account \(name) is free; hoster links need Premium, so it is not verified for routing.")
+            }
+            return "\(name) · Premium"
         }
     }
 
@@ -235,6 +314,27 @@ final class DebridStore: ObservableObject {
             let (data, _) = try await request("https://www.premiumize.me/api/services/list", key: key)
             let json = try JSON(data)
             var out = Set<String>()
+            // Documented shape: {directdl: [...], queue: [...],
+            // aliases: {domain: [...]}, regexpatterns: {...}}
+            for key in ["directdl", "queue"] {
+                for entry in (json[key] as? [Any]) ?? [] {
+                    if let name = entry as? String, name.contains(".") {
+                        out.insert(name.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                    } else if let dict = entry as? [String: Any] {
+                        for d in (dict["domains"] as? [String]) ?? [] {
+                            out.insert(d.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                        }
+                    }
+                }
+            }
+            if let aliases = json["aliases"] as? [String: Any] {
+                for (domain, value) in aliases {
+                    out.insert(domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                    for d in (value as? [String]) ?? [] {
+                        out.insert(d.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".")))
+                    }
+                }
+            }
             let hosterlist = json["hosterlist"] ?? json["hosters"]
             if let dict = hosterlist as? [String: Any] {
                 for (k, v) in dict {
@@ -262,7 +362,9 @@ final class DebridStore: ObservableObject {
             if resp.statusCode == 200, let json = try? JSON(data) {
                 var out = Set<String>()
                 for (domain, v) in json {
-                    if let vd = v as? [String: Any], (vd["status"] as? String) == "supported" {
+                    if let vd = v as? [String: Any],
+                       ((vd["supported"] as? Int) == 1 || (vd["supported"] as? Bool) == true),
+                       ((vd["status"] as? String) ?? "up") == "up" {
                         out.insert(domain.lowercased())
                     }
                 }
@@ -297,9 +399,9 @@ final class DebridStore: ObservableObject {
         var req = URLRequest(url: URL(string: "https://api.torbox.app/v1/api/webdl/createwebdownload")!)
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["link": url.absoluteString])
-        let (data, _) = try await URLSession.shared.data(for: req)
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = "link=\(formEncode(url.absoluteString))".data(using: .utf8)
+        let (data, _) = try await PrivateSession.shared.data(for: req)
         let json = try JSON(data)
         if json["success"] as? Bool == false {
             throw DebridError.message("TorBox rejected the link: \((json["detail"] as? String) ?? (json["error"] as? String) ?? "unknown error")")
@@ -311,9 +413,10 @@ final class DebridStore: ObservableObject {
         // Poll until the web download completes (up to ~8 minutes).
         let deadline = Date().addingTimeInterval(8 * 60)
         var files: [[String: Any]] = []
+        var completed = false
         while Date() < deadline {
             let (pdata, _) = try await request(
-                "https://api.torbox.app/v1/api/webdl/mylist?id=\(webID)", key: key)
+                "https://api.torbox.app/v1/api/webdl/mylist?id=\(formEncode(String(describing: webID)))", key: key)
             let pjson = try JSON(pdata)
             var item: [String: Any] = [:]
             if let dict = pjson["data"] as? [String: Any] { item = dict }
@@ -326,22 +429,26 @@ final class DebridStore: ObservableObject {
             let done = ["completed", "downloaded", "finished", "cached"].contains(state)
                 || (item["download_finished"] as? Bool) == true
                 || ((item["progress"] as? Double) ?? 0) >= 1
-            if !files.isEmpty && done { break }
+            if !files.isEmpty && done { completed = true; break }
             try await Task.sleep(nanoseconds: 5_000_000_000)
         }
-        guard !files.isEmpty else { throw DebridError.message("TorBox did not finish the download in time.") }
+        guard completed, !files.isEmpty else { throw DebridError.message("TorBox did not finish the download in time.") }
         var out: [DebridFile] = []
         for f in files {
-            guard let fid = f["id"] else { continue }
+            guard let fid = f["id"] else {
+                throw DebridError.message("TorBox returned a file with no id; refusing a partial set.")
+            }
             let (rdata, _) = try await request(
-                "https://api.torbox.app/v1/api/webdl/requestdl?token=\(key)&web_id=\(webID)&file_id=\(fid)", key: nil)
+                "https://api.torbox.app/v1/api/webdl/requestdl?token=\(formEncode(key))&web_id=\(formEncode(String(describing: webID)))&file_id=\(formEncode(String(describing: fid)))", key: nil)
             let rjson = try JSON(rdata)
             if let link = rjson["data"] as? String, let direct = URL(string: link) {
                 let name = (f["name"] as? String) ?? (f["filename"] as? String) ?? (f["file_name"] as? String)
                 out.append(DebridFile(directURL: direct, filename: name))
             }
         }
-        guard !out.isEmpty else { throw DebridError.message("TorBox returned no download links.") }
+        guard out.count == files.count else {
+            throw DebridError.message("TorBox returned links for only \(out.count) of \(files.count) files; refusing a partial set.")
+        }
         return out
     }
 
@@ -359,23 +466,33 @@ final class DebridStore: ObservableObject {
             throw DebridError.message("Premiumize could not take the link: \((created["message"] as? String) ?? "not supported")")
         }
         let deadline = Date().addingTimeInterval(20 * 60)
+        var seen = false
         while Date() < deadline {
-            let listing = try await pmPost("/transfer/list", [:], key: key)
+            var listReq = URLRequest(url: URL(string: "https://www.premiumize.me/api/transfer/list")!)
+            listReq.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let (listData, _) = try await PrivateSession.shared.data(for: listReq)
+            let listing = try JSON(listData)
+            var found = false
             for t in (listing["transfers"] as? [[String: Any]]) ?? [] {
                 if String(describing: t["id"] ?? "") == String(describing: tid) {
+                    found = true; seen = true
                     let status = ((t["status"] as? String) ?? "").lowercased()
-                    if status == "finished" { return }
+                    if status == "finished" || status == "seeding" { return }
                     if status == "error" {
                         throw DebridError.message("Premiumize transfer failed: \((t["message"] as? String) ?? "error")")
                     }
-                    if let progress = t["progress"] as? Double {
-                        onPhase?("Premiumize: fetching, \(Int(progress * 100))%")
+                    if let pct = clampPercent(t["progress"] as? Double, scale: 100) {
+                        onPhase?("Premiumize: fetching, \(pct)%")
                     } else if !status.isEmpty {
                         onPhase?("Premiumize: \(status)")
                     }
                     break
                 }
             }
+            // A cached transfer can finish and be auto-cleared from
+            // the list; treat disappearance after sighting as done
+            // and let directdl confirm.
+            if seen && !found { return }
             try await Task.sleep(nanoseconds: 5_000_000_000)
         }
         throw DebridError.message("Premiumize did not finish in time.")
@@ -384,7 +501,9 @@ final class DebridStore: ObservableObject {
     private func pmFiles(from content: [[String: Any]]) -> [DebridFile] {
         content.compactMap { entry in
             guard let link = (entry["link"] as? String) ?? (entry["stream_link"] as? String),
-                  let direct = URL(string: link) else { return nil }
+                  let direct = URL(string: link),
+                  ["http", "https"].contains(direct.scheme?.lowercased() ?? ""),
+                  direct.host != nil else { return nil }
             let path = (entry["path"] as? String) ?? (entry["name"] as? String) ?? ""
             let name = path.split(separator: "/").last.map(String.init)
             return DebridFile(directURL: direct, filename: name)
@@ -407,9 +526,9 @@ final class DebridStore: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        req.httpBody = form.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0.value)" }
+        req.httpBody = form.map { "\(formEncode($0.key))=\(formEncode($0.value))" }
             .joined(separator: "&").data(using: .utf8)
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, _) = try await PrivateSession.shared.data(for: req)
         return try JSON(data)
     }
 
@@ -418,9 +537,9 @@ final class DebridStore: ObservableObject {
         req.httpMethod = "POST"
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? url.absoluteString
+        let encoded = formEncode(url.absoluteString)
         req.httpBody = "link=\(encoded)".data(using: .utf8)
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, _) = try await PrivateSession.shared.data(for: req)
         let json = try JSON(data)
         if let err = json["error"] as? String {
             let code = json["error_code"] as? Int
@@ -471,9 +590,17 @@ final class DebridStore: ObservableObject {
             return files
         case .torbox, .realdebrid:
             onPhase("\(id.displayName): reading the .torrent file")
-            let (data, _) = try await URLSession.shared.data(from: url)
-            guard data.count > 0, data.count < 5_000_000 else {
-                throw DebridError.message("That .torrent file could not be read.")
+            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+                  !isPrivateHost(url.host) else {
+                throw DebridError.message("Refusing to fetch a .torrent file from a local or non-web address.")
+            }
+            var torrentReq = URLRequest(url: url)
+            torrentReq.timeoutInterval = 30
+            let (data, torrentResp) = try await PrivateSession.shared.data(for: torrentReq)
+            guard let http = torrentResp as? HTTPURLResponse, (200...299).contains(http.statusCode),
+                  data.count > 0, data.count < 5_000_000,
+                  Self.looksLikeTorrent(data) else {
+                throw DebridError.message("That link did not return a valid .torrent file.")
             }
             if id == .torbox {
                 return try await torboxTorrent(magnet: nil, torrentData: data, key: key, onPhase: onPhase)
@@ -482,16 +609,29 @@ final class DebridStore: ObservableObject {
         }
     }
 
+    /// Minimal bencode sanity: a dictionary containing an info dict.
+    static func looksLikeTorrent(_ data: Data) -> Bool {
+        guard data.first == UInt8(ascii: "d") else { return false }
+        let head = data.prefix(65_536)
+        return head.range(of: Data("4:info".utf8)) != nil
+    }
+
     private func torboxTorrent(magnet: String?, torrentData: Data?, key: String,
                                onPhase: @escaping (String) -> Void) async throws -> [DebridFile] {
         var torrentID: Any?
         if let magnet {
+            let boundary = "Boundary-\(UUID().uuidString)"
             var req = URLRequest(url: URL(string: "https://api.torbox.app/v1/api/torrents/createtorrent")!)
             req.httpMethod = "POST"
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: ["magnet": magnet])
-            let (data, _) = try await URLSession.shared.data(for: req)
+            req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            var body = Data()
+            body.append("--\(boundary)\r\n".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"magnet\"\r\n\r\n".data(using: .utf8)!)
+            body.append(magnet.data(using: .utf8)!)
+            body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+            req.httpBody = body
+            let (data, _) = try await PrivateSession.shared.data(for: req)
             let json = try JSON(data)
             if json["success"] as? Bool == false {
                 throw DebridError.message("TorBox rejected the magnet: \((json["detail"] as? String) ?? (json["error"] as? String) ?? "unknown error")")
@@ -504,8 +644,9 @@ final class DebridStore: ObservableObject {
 
         let deadline = Date().addingTimeInterval(20 * 60)
         var files: [[String: Any]] = []
+        var completed = false
         while Date() < deadline {
-            let (pdata, _) = try await request("https://api.torbox.app/v1/api/torrents/mylist?id=\(tid)", key: key)
+            let (pdata, _) = try await request("https://api.torbox.app/v1/api/torrents/mylist?id=\(formEncode(String(describing: tid)))", key: key)
             let pjson = try JSON(pdata)
             var item: [String: Any] = [:]
             if let dict = pjson["data"] as? [String: Any] { item = dict }
@@ -515,26 +656,33 @@ final class DebridStore: ObservableObject {
                 throw DebridError.message("TorBox torrent failed (\(state)).")
             }
             files = (item["files"] as? [[String: Any]]) ?? []
-            let progress = (item["progress"] as? Double) ?? 0
-            onPhase(progress > 0 ? "TorBox: fetching torrent, \(Int(progress * 100))%" : "TorBox: fetching torrent")
+            if let pct = clampPercent(item["progress"] as? Double, scale: 100), pct > 0 {
+                onPhase("TorBox: fetching torrent, \(pct)%")
+            } else {
+                onPhase("TorBox: fetching torrent")
+            }
             let done = (item["download_finished"] as? Bool) == true
                 || ["completed", "downloaded", "finished", "cached", "uploading", "seeding"].contains(state)
-            if !files.isEmpty && done { break }
+            if !files.isEmpty && done { completed = true; break }
             try await Task.sleep(nanoseconds: 5_000_000_000)
         }
-        guard !files.isEmpty else { throw DebridError.message("TorBox did not finish the torrent in time.") }
+        guard completed, !files.isEmpty else { throw DebridError.message("TorBox did not finish the torrent in time.") }
         var out: [DebridFile] = []
         for f in files {
-            guard let fid = f["id"] else { continue }
+            guard let fid = f["id"] else {
+                throw DebridError.message("TorBox returned a file with no id; refusing a partial set.")
+            }
             let (rdata, _) = try await request(
-                "https://api.torbox.app/v1/api/torrents/requestdl?token=\(key)&torrent_id=\(tid)&file_id=\(fid)", key: nil)
+                "https://api.torbox.app/v1/api/torrents/requestdl?token=\(formEncode(key))&torrent_id=\(formEncode(String(describing: tid)))&file_id=\(formEncode(String(describing: fid)))", key: nil)
             let rjson = try JSON(rdata)
             if let link = rjson["data"] as? String, let direct = URL(string: link) {
                 let name = (f["name"] as? String) ?? (f["filename"] as? String) ?? (f["file_name"] as? String)
                 out.append(DebridFile(directURL: direct, filename: name))
             }
         }
-        guard !out.isEmpty else { throw DebridError.message("TorBox returned no download links for that torrent.") }
+        guard out.count == files.count else {
+            throw DebridError.message("TorBox returned links for only \(out.count) of \(files.count) files; refusing a partial set.")
+        }
         return out
     }
 
@@ -551,7 +699,7 @@ final class DebridStore: ObservableObject {
         body.append(data)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
         req.httpBody = body
-        let (respData, _) = try await URLSession.shared.data(for: req)
+        let (respData, _) = try await PrivateSession.shared.data(for: req)
         let json = try JSON(respData)
         if json["success"] as? Bool == false {
             throw DebridError.message("TorBox rejected the .torrent file: \((json["detail"] as? String) ?? (json["error"] as? String) ?? "unknown error")")
@@ -571,9 +719,9 @@ final class DebridStore: ObservableObject {
             req.httpMethod = "POST"
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            let encoded = magnet.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? magnet
+            let encoded = formEncode(magnet)
             req.httpBody = "magnet=\(encoded)".data(using: .utf8)
-            let (data, _) = try await URLSession.shared.data(for: req)
+            let (data, _) = try await PrivateSession.shared.data(for: req)
             let json = try JSON(data)
             if let err = json["error"] as? String { throw DebridError.message("Real-Debrid rejected the magnet (\(err)).") }
             torrentID = json["id"] as? String
@@ -583,45 +731,49 @@ final class DebridStore: ObservableObject {
             req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             req.setValue("application/x-bittorrent", forHTTPHeaderField: "Content-Type")
             req.httpBody = torrentData
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await PrivateSession.shared.data(for: req)
             if let json = try? JSON(data), let err = json["error"] as? String {
                 throw DebridError.message("Real-Debrid rejected the .torrent file (\(err)).")
             }
             guard (200...299).contains((resp as? HTTPURLResponse)?.statusCode ?? 0) else {
                 throw DebridError.message("Real-Debrid rejected the .torrent file.")
             }
-            // addTorrent's body can be empty on success; the new
-            // torrent is then the first one in the user's list.
+            // Never guess the new torrent from account ordering:
+            // without a returned id we cannot prove which torrent
+            // is ours, so stop instead of acting on someone else's.
             if let json = try? JSON(data), let tid = json["id"] as? String {
                 torrentID = tid
             } else {
-                let (ldata, _) = try await request("https://api.real-debrid.com/rest/1.0/torrents?limit=1", key: key)
-                if let list = (try? JSONSerialization.jsonObject(with: ldata)) as? [[String: Any]] {
-                    torrentID = list.first?["id"] as? String
-                }
+                throw DebridError.message("Real-Debrid did not return a torrent id for that .torrent file.")
             }
         }
         guard let tid = torrentID else { throw DebridError.message("Real-Debrid did not return a torrent id.") }
 
         // Select every file, then poll until the torrent is downloaded.
-        var sel = URLRequest(url: URL(string: "https://api.real-debrid.com/rest/1.0/torrents/selectFiles/\(tid)")!)
+        var sel = URLRequest(url: URL(string: "https://api.real-debrid.com/rest/1.0/torrents/selectFiles/\(formEncode(tid))")!)
         sel.httpMethod = "POST"
         sel.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         sel.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         sel.httpBody = "files=all".data(using: .utf8)
-        _ = try? await URLSession.shared.data(for: sel)
+        let (selData, selResp) = try await PrivateSession.shared.data(for: sel)
+        let selStatus = (selResp as? HTTPURLResponse)?.statusCode ?? 0
+        // 204 = selected; 202 = already selected (action already done).
+        guard selStatus == 204 || selStatus == 202 else {
+            let detail = (try? JSON(selData))?["error"] as? String
+            throw DebridError.message("Real-Debrid refused file selection (HTTP \(selStatus)\(detail.map { ", \($0)" } ?? "")).")
+        }
 
         let deadline = Date().addingTimeInterval(20 * 60)
         var links: [String] = []
         while Date() < deadline {
-            let (idata, _) = try await request("https://api.real-debrid.com/rest/1.0/torrents/info/\(tid)", key: key)
+            let (idata, _) = try await request("https://api.real-debrid.com/rest/1.0/torrents/info/\(formEncode(tid))", key: key)
             let info = try JSON(idata)
             let status = ((info["status"] as? String) ?? "").lowercased()
-            if ["error", "virus", "dead"].contains(status) {
+            if status.contains("error") || ["virus", "dead"].contains(status) {
                 throw DebridError.message("Real-Debrid torrent failed (\(status)).")
             }
-            if let progress = info["progress"] as? Double, status != "downloaded" {
-                onPhase("Real-Debrid: fetching torrent, \(Int(progress))%")
+            if status != "downloaded", let pct = clampPercent(info["progress"] as? Double) {
+                onPhase("Real-Debrid: fetching torrent, \(pct)%")
             }
             if status == "downloaded" {
                 links = (info["links"] as? [String]) ?? []
@@ -641,10 +793,13 @@ final class DebridStore: ObservableObject {
     // MARK: HTTP helpers
 
     private func request(_ urlString: String, key: String?) async throws -> (Data, HTTPURLResponse) {
-        var req = URLRequest(url: URL(string: urlString)!)
+        guard let url = URL(string: urlString) else {
+            throw DebridError.message("The service request could not be built.")
+        }
+        var req = URLRequest(url: url)
         if let key { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
         req.timeoutInterval = 30
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await PrivateSession.shared.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw DebridError.message("No response from the service.") }
         return (data, http)
     }

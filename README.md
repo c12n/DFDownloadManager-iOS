@@ -17,7 +17,7 @@
   📥 <a href="https://github.com/c12n/ABDownloadManager-iOS/releases/latest"><b>Download the latest release</b></a> · 🐛 <a href="https://github.com/c12n/ABDownloadManager-iOS/issues"><b>Report an issue</b></a> · ⬆️ <a href="https://github.com/amir1376/ab-download-manager"><b>Original project</b></a>
 </p>
 
-`v0.2.0` · Long-press menu on completed downloads, automatic debrid routing at download start, and a fastest-speed profile (16 connections by default).
+`v0.3.0` · Triple-model audit release: every confirmed bug from ChatGPT Astra 6.3, Claude Opus 5.5 and Gemini Neon fixed. Credential safety (headers bound to their host and kept in the Keychain), byte-range and ETag integrity checks, relaunch recovery, debrid routing fixes, Telegram on telesco.pe, and signed-build/App Group fixes.
 
 > [!NOTE]
 > **Unofficial port.** This is an independent iOS port of [AB Download Manager](https://github.com/amir1376/ab-download-manager) by Amir Hossein Ghasemi and contributors. It is not affiliated with the original project. The original is Apache License 2.0, and this port keeps that license and credit. See [CREDITS.md](CREDITS.md).
@@ -26,7 +26,7 @@
 
 ## 🌟 Features
 
-| **Part downloads**<br>Files split into parts that download at once over multiple connections (8 by default, up to 32), with a 512 KB minimum part size, exactly like the original. Per-part progress shows in the list and in a parts map on the detail screen. | **Queue**<br>Downloads run a few at a time (3 by default) and the rest wait their turn. Pause, resume, retry, pause all and resume all, with state and progress saved across relaunches. |
+| **Part downloads**<br>Files split into parts that download at once over multiple connections (16 by default, up to 32), with a 512 KB minimum part size, exactly like the original. Per-part progress shows in the list and in a parts map on the detail screen. | **Queue**<br>Downloads run a few at a time (3 by default) and the rest wait their turn. Pause, resume, retry, pause all and resume all, with state and progress saved across relaunches. |
 | :--- | :--- |
 | **Categories**<br>The original's categories (Compressed, Programs, Videos, Music, Documents, Other) sort every file into its own folder under Files, with status and category filters and search. | **Batch add**<br>Paste one link per line to queue a whole batch at once. A share extension adds links from any app's share sheet. |
 | **Debrid built in**<br>TorBox, Premiumize and Real-Debrid: add your key in Settings and tap Test. Supported hoster links are fetched through your service automatically, and magnet links and .torrent files are downloaded through it. | **YT-DLP and Telegram**<br>Video sites work through your own yt-dlp server (format picker included, downloads run in the app's engine). Public Telegram post links (t.me/channel/123) download directly, the TDL way. |

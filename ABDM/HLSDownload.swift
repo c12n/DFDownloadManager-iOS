@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import UIKit
 
 // MARK: - HLS downloads
 
@@ -9,6 +10,9 @@ import Foundation
 /// exported to a plain MP4 for the manager to file away.
 final class HLSKit: NSObject, AVAssetDownloadDelegate {
     static let shared = HLSKit()
+    static let sessionIdentifier = "com.c12n.abdm.hls"
+    var backgroundCompletionHandler: (() -> Void)?
+    private var exports: [String: AVAssetExportSession] = [:]
 
     var onProgress: ((UUID, Double) -> Void)?
     var onComplete: ((UUID, URL) -> Void)?
@@ -27,7 +31,7 @@ final class HLSKit: NSObject, AVAssetDownloadDelegate {
     }
 
     private lazy var session: AVAssetDownloadURLSession = {
-        let config = URLSessionConfiguration.background(withIdentifier: "com.c12n.abdm.hls")
+        let config = URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         config.sessionSendsLaunchEvents = true
         config.isDiscretionary = false
         let queue = OperationQueue()
@@ -37,8 +41,40 @@ final class HLSKit: NSObject, AVAssetDownloadDelegate {
                                          delegateQueue: queue)
     }()
 
-    func start(itemID: UUID, url: URL, headers: [String: String], title: String) {
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    /// On relaunch, cancel asset tasks left from a previous run so
+    /// resuming cannot download the same stream twice.
+    func reconcileOrphans() {
+        session.getAllTasks { [weak self] tasks in
+            for task in tasks { task.cancel() }
+            self?.tasksLock.lock(); self?.tasks.removeAll(); self?.tasksLock.unlock()
+        }
+    }
+
+    func start(itemID: UUID, url: URL, headers: [String: String], title: String,
+               wifiOnly: Bool = false) {
+        // Public API only: cookies scoped to their domain, user
+        // agent, cellular policy. Arbitrary headers (Authorization)
+        // cannot be delivered safely by AVFoundation.
+        var options: [String: Any] = [:]
+        if let ua = headers.first(where: { $0.key.lowercased() == "user-agent" })?.value {
+            options[AVURLAssetHTTPUserAgentKey] = ua
+        }
+        if let cookie = headers.first(where: { $0.key.lowercased() == "cookie" })?.value,
+           let host = url.host {
+            let cookies = cookie.split(separator: ";").compactMap { pair -> HTTPCookie? in
+                let parts = pair.split(separator: "=", maxSplits: 1)
+                guard parts.count == 2 else { return nil }
+                return HTTPCookie(properties: [
+                    .domain: host, .path: "/",
+                    .name: parts[0].trimmingCharacters(in: .whitespaces),
+                    .value: parts[1].trimmingCharacters(in: .whitespaces),
+                    .secure: url.scheme?.lowercased() == "https" ? "TRUE" : "FALSE",
+                ])
+            }
+            if !cookies.isEmpty { options[AVURLAssetHTTPCookiesKey] = cookies }
+        }
+        if wifiOnly { options[AVURLAssetAllowsCellularAccessKey] = false }
+        let asset = AVURLAsset(url: url, options: options)
         guard let task = session.makeAssetDownloadTask(
             asset: asset, assetTitle: title, assetArtworkData: nil, options: nil) else {
             onFailure?(itemID, "This stream can't be downloaded on this device.")
@@ -57,6 +93,10 @@ final class HLSKit: NSObject, AVAssetDownloadDelegate {
     func cancel(itemID: UUID) {
         task(for: itemID.uuidString)?.cancel()
         setTask(nil, for: itemID.uuidString)
+        tasksLock.lock()
+        let export = exports.removeValue(forKey: itemID.uuidString)
+        tasksLock.unlock()
+        export?.cancelExport()
     }
     func hasTask(itemID: UUID) -> Bool { task(for: itemID.uuidString) != nil }
 
@@ -81,7 +121,13 @@ final class HLSKit: NSObject, AVAssetDownloadDelegate {
               let itemID = UUID(uuidString: idString) else { return }
         setTask(nil, for: idString)
         let asset = AVURLAsset(url: location)
-        guard let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality) else {
+        // Passthrough when possible: no re-encode, no quality loss.
+        let preset = AVAssetExportSession.exportPresets(compatibleWith: asset)
+            .contains(AVAssetExportPresetPassthrough)
+            ? AVAssetExportPresetPassthrough : AVAssetExportPresetHighestQuality
+        guard let export = AVAssetExportSession(asset: asset, presetName: preset),
+              export.supportedFileTypes.contains(.mp4) else {
+            try? FileManager.default.removeItem(at: location)
             onFailure?(itemID, "The stream downloaded but couldn't be converted to MP4.")
             return
         }
@@ -90,15 +136,36 @@ final class HLSKit: NSObject, AVAssetDownloadDelegate {
         try? FileManager.default.removeItem(at: output)
         export.outputURL = output
         export.outputFileType = .mp4
+        tasksLock.lock(); exports[idString] = export; tasksLock.unlock()
+        var bgTask = UIBackgroundTaskIdentifier.invalid
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "abdm-hls-export") {
+            export.cancelExport()
+        }
         export.exportAsynchronously { [weak self] in
+            // The offline .movpkg is deleted either way; it used to
+            // leak a second hidden copy of every HLS download.
+            try? FileManager.default.removeItem(at: location)
+            self?.tasksLock.lock()
+            self?.exports.removeValue(forKey: idString)
+            self?.tasksLock.unlock()
+            if bgTask != .invalid { UIApplication.shared.endBackgroundTask(bgTask) }
             switch export.status {
             case .completed:
                 self?.onComplete?(itemID, output)
+            case .cancelled:
+                try? FileManager.default.removeItem(at: output)
             default:
+                try? FileManager.default.removeItem(at: output)
                 self?.onFailure?(itemID, export.error?.localizedDescription
                     ?? "The stream downloaded but couldn't be converted to MP4.")
             }
         }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        let handler = backgroundCompletionHandler
+        backgroundCompletionHandler = nil
+        if let handler { DispatchQueue.main.async { handler() } }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

@@ -14,7 +14,6 @@ import UIKit
 import UniformTypeIdentifiers
 
 private let appGroupID = "group.com.c12n.abdm"
-private let pendingFileName = "pending-links.json"
 
 final class ABDMShareController: UIViewController {
     override func viewDidLoad() {
@@ -25,7 +24,18 @@ final class ABDMShareController: UIViewController {
                 links: links,
                 onAdd: { [weak self] openApp in
                     guard let self else { return }
-                    Self.save(links)
+                    guard Self.save(links) else {
+                        let alert = UIAlertController(
+                            title: "Couldn't queue links",
+                            message: "ABDM's shared container is unavailable. Open ABDM once, then share again.",
+                            preferredStyle: .alert)
+                        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
+                            self.extensionContext?.cancelRequest(
+                                withError: NSError(domain: "com.c12n.abdm.share", code: 1))
+                        })
+                        self.present(alert, animated: true)
+                        return
+                    }
                     if openApp { self.openMainApp() }
                     self.extensionContext?.completeRequest(returningItems: nil)
                 },
@@ -61,7 +71,7 @@ final class ABDMShareController: UIViewController {
                 group.enter()
                 provider.loadItem(forTypeIdentifier: UTType.url.identifier) { value, _ in
                     if let url = value as? URL {
-                        collect([url.absoluteString])
+                        collect(Self.validLinks([url.absoluteString]))
                     } else if let text = value as? String {
                         collect(Self.links(in: text))
                     }
@@ -78,26 +88,54 @@ final class ABDMShareController: UIViewController {
         group.notify(queue: .main) { completion(found) }
     }
 
-    static func links(in text: String) -> [String] {
-        text.components(separatedBy: .whitespacesAndNewlines).filter {
-            $0.hasPrefix("http://") || $0.hasPrefix("https://") || $0.hasPrefix("magnet:?")
+    static func validLinks(_ candidates: [String]) -> [String] {
+        candidates.compactMap { raw in
+            var link = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            while let last = link.last, ").,;!".contains(last) { link.removeLast() }
+            let lower = link.lowercased()
+            if lower.hasPrefix("magnet:?") {
+                return lower.contains("xt=urn:btih:") ? link : nil
+            }
+            guard let url = URL(string: link),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  url.host != nil else { return nil }
+            return link
         }
     }
 
-    static func save(_ links: [String]) {
-        guard !links.isEmpty,
+    static func links(in text: String) -> [String] {
+        var found: [String] = []
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in detector.matches(in: text, range: range) {
+                if let url = match.url { found.append(url.absoluteString) }
+            }
+        }
+        for token in text.components(separatedBy: .whitespacesAndNewlines)
+        where token.lowercased().hasPrefix("magnet:?") {
+            found.append(token)
+        }
+        return validLinks(found)
+    }
+
+    /// One file per share batch, written under file coordination,
+    /// so concurrent shares and the app's drain cannot lose links.
+    @discardableResult
+    static func save(_ links: [String]) -> Bool {
+        let valid = validLinks(links)
+        guard !valid.isEmpty,
               let container = FileManager.default.containerURL(
-                forSecurityApplicationGroupIdentifier: appGroupID) else { return }
-        let file = container.appendingPathComponent(pendingFileName)
-        var existing: [String] = []
-        if let data = try? Data(contentsOf: file),
-           let decoded = try? JSONDecoder().decode([String].self, from: data) {
-            existing = decoded
+                forSecurityApplicationGroupIdentifier: appGroupID),
+              let data = try? JSONEncoder().encode(valid) else { return false }
+        let file = container.appendingPathComponent(
+            "pending-\(UUID().uuidString).json")
+        var ok = false
+        var coordError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: file, options: .forReplacing,
+                                       error: &coordError) { url in
+            ok = (try? data.write(to: url, options: .atomic)) != nil
         }
-        let merged = existing + links.filter { !existing.contains($0) }
-        if let data = try? JSONEncoder().encode(merged) {
-            try? data.write(to: file, options: .atomic)
-        }
+        return ok && coordError == nil
     }
 
     /// Opens the main app through the responder chain (share
@@ -105,11 +143,13 @@ final class ABDMShareController: UIViewController {
     /// the links are still saved and start on the next manual open.
     private func openMainApp() {
         guard let url = URL(string: "abdm://queue") else { return }
-        let selector = NSSelectorFromString("openURL:")
+        // Modern open(_:options:completionHandler:) via the responder
+        // chain first; the links are saved either way and drain on
+        // the next foreground if opening is refused.
         var responder: UIResponder? = self
         while let r = responder {
-            if r.responds(to: selector) {
-                r.perform(selector, with: url)
+            if let app = r as? UIApplication {
+                app.open(url, options: [:], completionHandler: nil)
                 return
             }
             responder = r.next

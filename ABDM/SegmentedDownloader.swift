@@ -40,6 +40,15 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         var tasks: [String: TaskRecord] = [:]   // taskIdentifier -> record
         var pendingResult: String? = nil        // terminal result awaiting pickup
         var stopping: Bool = false
+        enum CodingKeys: String, CodingKey { case segments, tasks, pendingResult, stopping }
+        init(segments: [SegmentInfo]) { self.segments = segments }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            segments = try c.decodeIfPresent([SegmentInfo].self, forKey: .segments) ?? []
+            tasks = try c.decodeIfPresent([String: TaskRecord].self, forKey: .tasks) ?? [:]
+            pendingResult = try c.decodeIfPresent(String.self, forKey: .pendingResult)
+            stopping = try c.decodeIfPresent(Bool.self, forKey: .stopping) ?? false
+        }
     }
 
     private struct ItemRun {
@@ -47,6 +56,9 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         var headers: [String: String] = [:]
         var liveWritten: [Int: Int64] = [:]     // taskIdentifier -> bytes so far
         var lastProgressReport = Date.distantPast
+        var validator: String? = nil            // If-Range value
+        var supportsRanges: Bool = true
+        var wifiOnly: Bool = false
     }
 
     private let delegateQueue: OperationQueue = {
@@ -62,6 +74,7 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         config.isDiscretionary = false
         config.waitsForConnectivity = true
         config.timeoutIntervalForResource = 60 * 60 * 24 * 7
+        config.httpMaximumConnectionsPerHost = 32
         return URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
     }()
 
@@ -97,54 +110,106 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
     // MARK: Manifest persistence
 
     private func loadManifest() {
-        guard let data = try? Data(contentsOf: manifestFile),
-              let decoded = try? JSONDecoder().decode([String: ItemManifest].self, from: data) else { return }
-        manifest = decoded
+        guard let data = try? Data(contentsOf: manifestFile) else { return }
+        if let decoded = try? JSONDecoder().decode([String: ItemManifest].self, from: data) {
+            manifest = decoded
+        } else {
+            // Preserve the unreadable manifest instead of overwriting it.
+            let backup = manifestFile.appendingPathExtension("bak-\(Int(Date().timeIntervalSince1970))")
+            try? FileManager.default.copyItem(at: manifestFile, to: backup)
+        }
     }
 
     private func saveManifest() {
         if let data = try? JSONEncoder().encode(manifest) {
-            try? data.write(to: manifestFile, options: .atomic)
+            try? data.write(to: manifestFile,
+                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            var url = manifestFile
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? url.setResourceValues(values)
         }
     }
 
     // MARK: Starting
 
-    func start(itemID: UUID, url: URL, segments: [SegmentInfo], partsDir: URL, headers: [String: String] = [:]) {
+    func start(itemID: UUID, url: URL, segments: [SegmentInfo], partsDir: URL,
+               headers: [String: String] = [:], validator: String? = nil,
+               supportsRanges: Bool = true, wifiOnly: Bool = false) {
         delegateQueue.addOperation { [weak self] in
             guard let self else { return }
             self.touchedItems.insert(itemID)
             try? FileManager.default.createDirectory(at: partsDir, withIntermediateDirectories: true)
-            self.manifest[itemID.uuidString] = ItemManifest(segments: segments)
-            self.runs[itemID] = ItemRun(partsDir: partsDir, headers: headers)
-            let pending = segments.enumerated().filter { !$0.element.isDone }
+            // A segment marked done whose part file is missing or
+            // short is not done: reset it instead of looping on a
+            // failed assembly forever.
+            var checked = segments
+            for i in checked.indices where checked[i].isDone {
+                let part = self.partURL(partsDir, i)
+                let size = (try? FileManager.default.attributesOfItem(atPath: part.path)[.size] as? NSNumber)?.int64Value ?? -1
+                if size != checked[i].length {
+                    checked[i].downloaded = 0
+                    try? FileManager.default.removeItem(at: part)
+                    try? FileManager.default.removeItem(at: self.resumeURL(partsDir, i))
+                }
+            }
+            self.manifest[itemID.uuidString] = ItemManifest(segments: checked)
+            self.runs[itemID] = ItemRun(partsDir: partsDir, headers: headers,
+                                        validator: validator, supportsRanges: supportsRanges,
+                                        wifiOnly: wifiOnly)
+            let pending = checked.enumerated().filter { !$0.element.isDone }
             if pending.isEmpty {
                 self.finishRun(itemID, .finished)
                 return
             }
+            // Create tasks suspended, persist their records, then
+            // resume: work never runs without a recovery record.
+            var created: [URLSessionDownloadTask] = []
             for (i, seg) in pending {
-                self.createTask(itemID: itemID, url: url, index: i, segment: seg, partsDir: partsDir)
+                created.append(self.createTask(itemID: itemID, url: url, index: i, segment: seg, partsDir: partsDir))
             }
             self.saveManifest()
+            for task in created { task.resume() }
         }
     }
 
-    private func createTask(itemID: UUID, url: URL, index: Int, segment seg: SegmentInfo, partsDir: URL) {
+    @discardableResult
+    private func createTask(itemID: UUID, url: URL, index: Int, segment seg: SegmentInfo, partsDir: URL) -> URLSessionDownloadTask {
         let key = itemID.uuidString
         var task: URLSessionDownloadTask
         let resumeFile = resumeURL(partsDir, index)
-        if let data = try? Data(contentsOf: resumeFile), !data.isEmpty {
+        // Resume data is single-use: consume it so a rejected blob
+        // is never selected again on the next retry. Only reuse it
+        // for a whole-file segment; closed-range segments re-request
+        // their exact range instead (resume can rewrite Range to
+        // open-ended and corrupt the part).
+        let wholeFile = manifest[key]?.segments.count == 1 && seg.start == 0
+        if wholeFile, let data = try? Data(contentsOf: resumeFile), !data.isEmpty {
+            try? FileManager.default.removeItem(at: resumeFile)
             task = session.downloadTask(withResumeData: data)
         } else {
+            try? FileManager.default.removeItem(at: resumeFile)
             var req = URLRequest(url: url)
             for (field, value) in runs[itemID]?.headers ?? [:] {
                 req.setValue(value, forHTTPHeaderField: field)
             }
+            req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            if runs[itemID]?.wifiOnly == true {
+                req.allowsCellularAccess = false
+                req.allowsExpensiveNetworkAccess = false
+            }
             let from = seg.start + seg.downloaded
-            if seg.end >= 0 {
-                req.setValue("bytes=\(from)-\(seg.end)", forHTTPHeaderField: "Range")
-            } else if seg.downloaded > 0 {
-                req.setValue("bytes=\(from)-", forHTTPHeaderField: "Range")
+            let singleNoRange = (manifest[key]?.segments.count ?? 1) == 1 && seg.start == 0
+                && seg.downloaded == 0 && runs[itemID]?.supportsRanges == false
+            if !singleNoRange {
+                if seg.end >= 0 {
+                    req.setValue("bytes=\(from)-\(seg.end)", forHTTPHeaderField: "Range")
+                } else if seg.downloaded > 0 {
+                    req.setValue("bytes=\(from)-", forHTTPHeaderField: "Range")
+                }
+                if seg.downloaded > 0 || seg.start > 0, let validator = runs[itemID]?.validator {
+                    req.setValue(validator, forHTTPHeaderField: "If-Range")
+                }
             }
             task = session.downloadTask(with: req)
         }
@@ -152,7 +217,7 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         let expected: Int64 = seg.end >= 0 ? (seg.end - (seg.start + seg.downloaded) + 1) : -1
         manifest[key]?.tasks[String(task.taskIdentifier)] =
             TaskRecord(segment: index, base: seg.downloaded, expected: expected)
-        task.resume()
+        return task
     }
 
     // MARK: Pause / cancel
@@ -179,8 +244,12 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
                     guard let dt = task as? URLSessionDownloadTask else { continue }
                     let segIdx = self.manifest[key]?.tasks[String(task.taskIdentifier)]?.segment
                     dt.cancel(byProducingResumeData: { data in
+                        // Ignore stale pause data if a newer run has
+                        // already replaced this manifest entry.
+                        guard self.manifest[key]?.stopping == true else { return }
                         if let data, let segIdx {
-                            try? data.write(to: self.resumeURL(partsDir, segIdx), options: .atomic)
+                            try? data.write(to: self.resumeURL(partsDir, segIdx),
+                                            options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                         }
                     })
                 }
@@ -244,14 +313,28 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         onQueue { self.attachOnQueue(itemID: itemID, segments: segments, partsDir: partsDir) }
     }
 
+    /// Manager confirms it durably recorded a terminal result;
+    /// only then is the pending record dropped.
+    func acknowledge(itemID: UUID) {
+        delegateQueue.addOperation { [weak self] in
+            guard let self else { return }
+            if self.manifest[itemID.uuidString]?.pendingResult != nil {
+                self.manifest.removeValue(forKey: itemID.uuidString)
+                self.runs.removeValue(forKey: itemID)
+                self.saveManifest()
+            }
+        }
+    }
+
+    func hasManifest(for itemID: UUID) -> Bool {
+        onQueue { self.manifest[itemID.uuidString] != nil }
+    }
+
     private func attachOnQueue(itemID: UUID, segments: [SegmentInfo], partsDir: URL) -> RunnerResult? {
         let key = itemID.uuidString
         guard let entry = manifest[key] else { return nil }
-        touchedItems.insert(itemID)
         if let pending = entry.pendingResult {
-            manifest.removeValue(forKey: key)
             runs.removeValue(forKey: itemID)
-            saveManifest()
             switch pending {
             case "finished": return .finished
             case "rangeIgnored": return .rangeIgnored
@@ -288,13 +371,19 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         // touchedItems and the manifest live.
         session.getAllTasks { [weak self] tasks in
             guard let self else { return }
-            let untouched = candidates.filter { !self.touchedItems.contains($0) }
             let liveIDs = Set(tasks.map { String($0.taskIdentifier) })
-            for itemID in untouched {
+            for itemID in candidates {
                 let key = itemID.uuidString
-                guard let entry = self.manifest[key], entry.pendingResult == nil else { continue }
+                guard let entry = self.manifest[key] else {
+                    // No engine record at all (died while probing or
+                    // resolving): settle as paused so it can resume.
+                    self.runs[itemID] = ItemRun(partsDir: self.partsDir(for: itemID))
+                    self.finishRun(itemID, .paused)
+                    continue
+                }
+                guard entry.pendingResult == nil else { continue }
                 let anyLive = entry.tasks.keys.contains { liveIDs.contains($0) }
-                if !anyLive {
+                if !anyLive && !self.touchedItems.contains(itemID) {
                     self.finishRun(itemID, .paused)
                 }
             }
@@ -307,23 +396,21 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         let key = itemID.uuidString
         let segments = manifest[key]?.segments ?? []
         let hadRun = runs[itemID] != nil
-        manifest.removeValue(forKey: key)
+        // Persist the terminal result first; it is dropped only
+        // when the manager acknowledges after saving its own state,
+        // so a death between finish and assembly replays safely.
+        var entry = ItemManifest(segments: segments)
+        switch result {
+        case .finished: entry.pendingResult = "finished"
+        case .rangeIgnored: entry.pendingResult = "rangeIgnored"
+        case .failed(let m): entry.pendingResult = "failed:\(m)"
+        case .paused: entry.pendingResult = "paused"
+        }
+        manifest[key] = entry
         runs.removeValue(forKey: itemID)
         saveManifest()
         if hadRun {
             onFinish?(itemID, result, segments)
-        } else {
-            // Nobody is listening (app was away): stash the result in
-            // a fresh manifest entry for attach() to pick up.
-            var entry = ItemManifest(segments: segments)
-            switch result {
-            case .finished: entry.pendingResult = "finished"
-            case .rangeIgnored: entry.pendingResult = "rangeIgnored"
-            case .failed(let m): entry.pendingResult = "failed:\(m)"
-            case .paused: entry.pendingResult = "paused"
-            }
-            manifest[key] = entry
-            saveManifest()
         }
     }
 
@@ -369,19 +456,39 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         guard var entry = manifest[key] else { return }
         let partsDir = runs[itemID]?.partsDir ?? partsDir(for: itemID)
 
-        let http = downloadTask.response as? HTTPURLResponse
-        let status = http?.statusCode ?? 200
+        guard let http = downloadTask.response as? HTTPURLResponse else {
+            failRun(itemID, .failed("The server did not return an HTTP response."))
+            return
+        }
+        let status = http.statusCode
         guard (200...299).contains(status) else {
             failRun(itemID, .failed("HTTP \(status)"))
             return
         }
+        guard entry.segments.indices.contains(record.segment) else {
+            failRun(itemID, .failed("Internal segment error."))
+            return
+        }
         let seg = entry.segments[record.segment]
         // A 200 where a range was owed means the server ignored the
-        // Range header and sent the whole file into this slot.
+        // Range header (or If-Range failed: the file changed) and
+        // sent the whole file into this slot.
         let rangeOwed = record.base > 0 || seg.start > 0 || entry.segments.count > 1
         if status == 200 && rangeOwed {
             failRun(itemID, .rangeIgnored)
             return
+        }
+        // A 206 must be exactly the window we asked for; equal size
+        // alone does not prove the right bytes.
+        if status == 206 {
+            let from = seg.start + record.base
+            let parsedRange = http.value(forHTTPHeaderField: "Content-Range")
+                .flatMap { Self.parseContentRange($0) }
+            guard let parsedRange, parsedRange.0 == from,
+                  seg.end < 0 || parsedRange.1 == seg.end else {
+                failRun(itemID, .failed("Server returned the wrong byte range."))
+                return
+            }
         }
         let size = (try? FileManager.default.attributesOfItem(atPath: location.path)[.size] as? NSNumber)?.int64Value ?? -1
         if record.expected >= 0 && size >= 0 && size != record.expected {
@@ -394,13 +501,29 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         }
         let part = partURL(partsDir, record.segment)
         do {
-            if record.base > 0 && FileManager.default.fileExists(atPath: part.path) {
-                // Append this task's bytes to the segment's part file.
-                let incoming = try Data(contentsOf: location)
+            if record.base > 0 {
+                guard FileManager.default.fileExists(atPath: part.path) else {
+                    // The earlier bytes are gone; reset the segment
+                    // instead of silently assembling a short file.
+                    entry.segments[record.segment].downloaded = 0
+                    manifest[key] = entry
+                    failRun(itemID, .failed("A downloaded part was missing; retrying that part."))
+                    return
+                }
+                // Stream-append, truncating any partial bytes from a
+                // previous failed append back to the recorded base.
+                let incoming = try FileHandle(forReadingFrom: location)
                 let handle = try FileHandle(forWritingTo: part)
+                try handle.truncate(atOffset: UInt64(record.base))
                 _ = try handle.seekToEnd()
-                try handle.write(contentsOf: incoming)
+                while true {
+                    let chunk = try incoming.read(upToCount: 1_048_576) ?? Data()
+                    if chunk.isEmpty { break }
+                    try handle.write(contentsOf: chunk)
+                }
+                try handle.synchronize()
                 try handle.close()
+                try incoming.close()
             } else {
                 try? FileManager.default.removeItem(at: part)
                 try FileManager.default.moveItem(at: location, to: part)
@@ -441,7 +564,7 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
         // continues this segment instead of restarting it.
         if let data = ns.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
             let partsDir = runs[itemID]?.partsDir ?? partsDir(for: itemID)
-            try? data.write(to: resumeURL(partsDir, record.segment), options: [.atomic])
+            try? data.write(to: resumeURL(partsDir, record.segment), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
         entry.tasks.removeValue(forKey: String(task.taskIdentifier))
         manifest[key] = entry
@@ -463,7 +586,21 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         let handler = backgroundCompletionHandler
         backgroundCompletionHandler = nil
-        handler?()
+        if let handler {
+            DispatchQueue.main.async { handler() }
+        }
+    }
+
+    /// Parses "bytes <start>-<end>/<total|*>" into (start, end).
+    static func parseContentRange(_ value: String) -> (Int64, Int64)? {
+        let trimmed = value.trimmingCharacters(in: .whitespaces).lowercased()
+        guard trimmed.hasPrefix("bytes ") else { return nil }
+        let rangePart = trimmed.dropFirst(6).split(separator: "/").first ?? ""
+        let bounds = rangePart.split(separator: "-")
+        guard bounds.count == 2,
+              let start = Int64(bounds[0].trimmingCharacters(in: .whitespaces)),
+              let end = Int64(bounds[1].trimmingCharacters(in: .whitespaces)) else { return nil }
+        return (start, end)
     }
 
     // MARK: Helpers
@@ -477,7 +614,7 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
     }
 
     private func reportProgress(_ itemID: UUID) {
-        guard let entry = manifest[itemID.uuidString] else { return }
+        guard var entry = manifest[itemID.uuidString] else { return }
         var live: Int64 = 0
         for (i, seg) in entry.segments.enumerated() {
             // In-flight contribution: base + written for active tasks.
@@ -490,6 +627,7 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
                 }
             }
             live += best
+            entry.segments[i].liveDownloaded = best
         }
         onProgress?(itemID, entry.segments, live)
     }

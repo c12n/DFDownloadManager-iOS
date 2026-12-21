@@ -17,6 +17,8 @@ struct YTDLPFormat: Identifiable {
     var sizeBytes: Int64?
     var url: URL
     var note: String
+    var headers: [String: String] = [:]
+    var isHLS: Bool = false
 }
 
 struct YTDLPInfo: Identifiable {
@@ -39,8 +41,15 @@ enum YTDLPClient {
     }
 
     static func info(pageURL: String) async throws -> YTDLPInfo {
+        guard let page = URL(string: pageURL.trimmingCharacters(in: .whitespaces)),
+              ["http", "https"].contains(page.scheme?.lowercased() ?? ""),
+              page.host != nil else {
+            throw YTDLPError.message("That is not a valid http(s) video page link.")
+        }
         let base = serverBase
-        guard !base.isEmpty, let baseURL = URL(string: base) else {
+        guard !base.isEmpty, let baseURL = URL(string: base),
+              ["http", "https"].contains(baseURL.scheme?.lowercased() ?? ""),
+              baseURL.host != nil else {
             throw YTDLPError.message("No YT-DLP server is set. Add one in Settings (a youtube-dl-server running yt-dlp, for example on your home server), then try again.")
         }
         var components = URLComponents(url: baseURL.appendingPathComponent("api/info"), resolvingAgainstBaseURL: false)
@@ -53,7 +62,7 @@ enum YTDLPClient {
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = 60
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await PrivateSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw YTDLPError.message("The YT-DLP server answered \(http.statusCode). Check the address in Settings.")
         }
@@ -66,7 +75,12 @@ enum YTDLPClient {
         var formats: [YTDLPFormat] = []
         for raw in rawFormats {
             guard let rawURL = raw["url"] as? String, let mediaURL = URL(string: rawURL),
+                  ["http", "https"].contains(mediaURL.scheme?.lowercased() ?? ""),
+                  mediaURL.host != nil,
                   let formatID = raw["format_id"] as? String else { continue }
+            let protocolName = (raw["protocol"] as? String) ?? ""
+            if protocolName.contains("dash") { continue } // segments, not a file
+            let formatHeaders = (raw["http_headers"] as? [String: String]) ?? [:]
             let ext = (raw["ext"] as? String) ?? "mp4"
             let height = (raw["height"] as? Int) ?? 0
             let vcodec = (raw["vcodec"] as? String) ?? "none"
@@ -77,7 +91,9 @@ enum YTDLPClient {
             let label = height > 0 ? "\(height)p" : (raw["format_note"] as? String ?? formatID)
             formats.append(YTDLPFormat(
                 formatID: formatID, label: label, ext: ext, height: height,
-                sizeBytes: size, url: mediaURL, note: kind))
+                sizeBytes: size, url: mediaURL, note: kind,
+                headers: formatHeaders,
+                isHLS: protocolName.contains("m3u8") || ext == "m3u8"))
         }
         // Best first: combined formats ahead of split ones, then height.
         formats.sort { a, b in
@@ -95,19 +111,21 @@ enum YTDLPClient {
     /// Quick reachability check for Settings' Test button.
     static func test() async -> (ok: Bool, message: String) {
         let base = serverBase
-        guard !base.isEmpty, let baseURL = URL(string: base) else {
-            return (false, "Enter the server address first.")
+        guard !base.isEmpty, let baseURL = URL(string: base),
+              ["http", "https"].contains(baseURL.scheme?.lowercased() ?? ""),
+              baseURL.host != nil else {
+            return (false, "Enter a valid http(s) server address first.")
         }
         var req = URLRequest(url: baseURL.appendingPathComponent("api/version"))
         req.timeoutInterval = 15
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await PrivateSession.shared.data(for: req)
             if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
                 if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let version = (root["yt-dlp"] as? String) ?? (root["youtube-dl"] as? String) {
                     return (true, "Connected. yt-dlp \(version).")
                 }
-                return (true, "Connected.")
+                return (false, "That address answered, but not like a youtube-dl-server. Check the address and port.")
             }
             return (false, "Server answered \((response as? HTTPURLResponse)?.statusCode ?? 0).")
         } catch {

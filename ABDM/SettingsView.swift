@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var manager: DownloadManager
     @AppStorage(AppSettings.connectionsKey) private var connections: Int = 16
     @AppStorage(AppSettings.maxSimultaneousKey) private var maxSimultaneous: Int = 3
     @AppStorage(AppSettings.speedLimitKey) private var speedLimit: Int = 0
@@ -40,6 +41,10 @@ struct SettingsView: View {
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .onChange(of: maxSimultaneous) { _, _ in manager.settingsChanged() }
+            .onChange(of: wifiOnly) { _, _ in manager.settingsChanged() }
+            .onChange(of: keepAwake) { _, _ in manager.settingsChanged() }
+            .onChange(of: speedLimit) { _, _ in manager.settingsChanged() }
             .toolbar {
                 Button("Done") { dismiss() }
             }
@@ -103,7 +108,7 @@ struct SettingsView: View {
         } header: {
             Text("YT-DLP server")
         } footer: {
-            Text("For video sites (YouTube and the other sites yt-dlp supports). Run a youtube-dl-server with yt-dlp anywhere reachable, for example on your home server: docker run -d -p 9191:8080 jaimevalero/youtube-dl-server, or the yt-dlp-server project. The app reads formats from it; downloads run in the app itself.")
+            Text("For video sites (YouTube and the other sites yt-dlp supports). Run a youtube-dl-server with yt-dlp anywhere reachable, for example on your home server: docker run -d -p 9191:8080 jaimevalero/youtube-dl-server, or the yt-dlp-server project. The app reads formats from it; downloads run in the app itself. Do not put a password in the server address; it is stored as typed.")
         }
     }
 
@@ -122,9 +127,15 @@ struct SettingsView: View {
         }
     }
 
+    static var versionLabel: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(version) (\(build))"
+    }
+
     private var aboutSection: some View {
         Section {
-            LabeledContent("Version", value: "0.2.0 (2)")
+            LabeledContent("Version", value: Self.versionLabel)
             Link(destination: URL(string: "https://github.com/amir1376/ab-download-manager")!) {
                 HStack {
                     Text("Original project")
@@ -183,7 +194,7 @@ private struct DebridServiceRow: View {
                 Text(service.displayName).font(.subheadline.weight(.semibold))
                 Spacer()
                 if store.verified[service] == true {
-                    Label(store.accountLabel[service]?.isEmpty == false ? store.accountLabel[service]! : "Verified",
+                    Label(store.accountLabel[service].flatMap { $0.isEmpty ? nil : $0 } ?? "Verified",
                           systemImage: "checkmark.circle.fill")
                         .font(.caption).foregroundStyle(.green)
                 } else if store.hasKey(service) {

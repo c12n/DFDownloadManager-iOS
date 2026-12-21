@@ -17,6 +17,7 @@ struct ContentView: View {
     @State private var searchText = ""
     @State private var shareItem: DownloadItem?
     @State private var vlcItem: DownloadItem?
+    @State private var deleteItem: DownloadItem?
 
     var body: some View {
         NavigationStack {
@@ -38,13 +39,16 @@ struct ContentView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("Queue actions")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showSettings = true } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: { Image(systemName: "plus.circle.fill") }
                         .foregroundStyle(Color.abdm)
+                        .accessibilityLabel("Add download")
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -66,6 +70,19 @@ struct ContentView: View {
             }
             .sheet(item: $vlcItem) { item in
                 DocumentOpener(url: manager.finalURL(for: item))
+            }
+            .alert("Delete this download?", isPresented: Binding(
+                get: { deleteItem != nil },
+                set: { if !$0 { deleteItem = nil } })) {
+                Button("Delete", role: .destructive) {
+                    if let deleteItem { manager.delete(deleteItem) }
+                    deleteItem = nil
+                }
+                Button("Cancel", role: .cancel) { deleteItem = nil }
+            } message: {
+                Text(deleteItem?.status == .completed
+                     ? "The finished file is removed too."
+                     : "The partial download is removed.")
             }
         }
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
@@ -112,6 +129,7 @@ struct ContentView: View {
                 .foregroundStyle(selected ? Color.white : Color.primary)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     // MARK: Completed-download actions (long-press menu)
@@ -155,7 +173,13 @@ struct ContentView: View {
                                        systemImage: "arrow.down.circle",
                                        description: Text("Tap + to add a link. Files download in parts with multiple connections, like the original AB Download Manager."))
             } else if filteredItems.isEmpty {
-                ContentUnavailableView.search(text: searchText)
+                if searchText.isEmpty {
+                    ContentUnavailableView("Nothing in this filter",
+                                           systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("No downloads match the selected filter."))
+                } else {
+                    ContentUnavailableView.search(text: searchText)
+                }
             } else {
                 List {
                     ForEach(filteredItems) { item in
@@ -185,14 +209,14 @@ struct ContentView: View {
                                 }
                                 Divider()
                                 Button(role: .destructive) {
-                                    manager.delete(item)
+                                    deleteItem = item
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
                             }
                         }
-                        .swipeActions(edge: .trailing) {
-                            Button(role: .destructive) { manager.delete(item) } label: {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { deleteItem = item } label: {
                                 Label("Delete", systemImage: "trash")
                             }
                         }
@@ -280,14 +304,17 @@ struct DownloadRow: View {
             Button { manager.pause(item) } label: {
                 Image(systemName: "pause.circle.fill").font(.title2)
             }.buttonStyle(.plain).foregroundStyle(.orange)
+            .accessibilityLabel("Pause \(item.filename)")
         case .paused:
             Button { manager.resume(item) } label: {
                 Image(systemName: "play.circle.fill").font(.title2)
             }.buttonStyle(.plain).foregroundStyle(.green)
+            .accessibilityLabel("Resume \(item.filename)")
         case .failed:
             Button { manager.retry(item) } label: {
                 Image(systemName: "arrow.clockwise.circle.fill").font(.title2)
             }.buttonStyle(.plain).foregroundStyle(Color.abdm)
+            .accessibilityLabel("Retry \(item.filename)")
         case .completed:
             Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
         }
@@ -310,6 +337,13 @@ struct SegmentProgressView: View {
                             Capsule().fill(Color.abdm)
                                 .frame(width: geo.size.width * item.fraction)
                         }
+                } else if item.segments.count == 1 {
+                    Capsule()
+                        .fill(Color(.tertiarySystemFill))
+                        .overlay(alignment: .leading) {
+                            Capsule().fill(Color.abdm)
+                                .frame(width: geo.size.width * item.fraction)
+                        }
                 } else {
                     ForEach(Array(item.segments.enumerated()), id: \.offset) { _, seg in
                         Capsule()
@@ -325,11 +359,14 @@ struct SegmentProgressView: View {
             }
         }
         .frame(height: 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Download progress")
+        .accessibilityValue("\(Int(item.fraction * 100)) percent")
     }
 
     private func segmentFraction(_ seg: SegmentInfo) -> Double {
-        guard seg.length > 0 else { return seg.downloaded > 0 ? 1 : 0 }
-        return min(1, Double(seg.downloaded) / Double(seg.length))
+        guard seg.length > 0 else { return seg.displayDownloaded > 0 ? 1 : 0 }
+        return min(1, Double(seg.displayDownloaded) / Double(seg.length))
     }
 }
 
@@ -362,6 +399,9 @@ struct AddDownloadView: View {
                         .frame(height: 110)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
+                    PasteButton(payloadType: String.self) { strings in
+                        if let first = strings.first { linksText = first }
+                    }
                 } header: {
                     Text("Links")
                 } footer: {
@@ -384,8 +424,8 @@ struct AddDownloadView: View {
                     DisclosureGroup("Request headers", isExpanded: $showHeaders) {
                         TextField("User-Agent", text: $userAgent).autocorrectionDisabled().textInputAutocapitalization(.never)
                         TextField("Referer", text: $referer).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        TextField("Cookie", text: $cookie).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        TextField("Authorization", text: $authorization).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        SecureField("Cookie", text: $cookie).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        SecureField("Authorization", text: $authorization).autocorrectionDisabled().textInputAutocapitalization(.never)
                     }
                 } footer: {
                     Text("For links that need them (the original calls these the download's HTTP credentials). Sent only with this download's requests.")
@@ -399,9 +439,17 @@ struct AddDownloadView: View {
                 if ytdlpPicked { dismiss() }
             }) { info in
                 YTDLPFormatPicker(info: info) { format in
-                    let name = sanitizeFilename(info.title) + "." + format.ext
-                    manager.addURLs(text: format.url.absoluteString, customFilename: name)
-                    ytdlpPicked = true
+                    let name = sanitizeFilename(info.title) + "." + (format.isHLS ? "mp4" : format.ext)
+                    let (added, _, duplicates) = manager.addURLs(
+                        text: format.url.absoluteString, customFilename: name,
+                        headers: format.headers, directOnly: true)
+                    if added > 0 {
+                        ytdlpPicked = true
+                    } else {
+                        ytdlpError = duplicates > 0
+                            ? "That format link is already in the queue."
+                            : "That format link could not be added."
+                    }
                 }
             }
             .navigationTitle("New download")
@@ -415,12 +463,6 @@ struct AddDownloadView: View {
                         .disabled(linksText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .onAppear {
-                if let clip = UIPasteboard.general.string,
-                   clip.hasPrefix("http"), linksText.isEmpty {
-                    linksText = clip
-                }
-            }
         }
     }
 
@@ -430,14 +472,17 @@ struct AddDownloadView: View {
         if !referer.isEmpty { headers["Referer"] = referer }
         if !cookie.isEmpty { headers["Cookie"] = cookie }
         if !authorization.isEmpty { headers["Authorization"] = authorization }
-        let (added, invalid) = manager.addURLs(
+        let (added, invalid, duplicates) = manager.addURLs(
             text: linksText, customFilename: filename,
             headers: headers,
             connections: useCustomConnections ? connections : nil)
-        if added > 0 && invalid == 0 {
+        if added > 0 && invalid == 0 && duplicates == 0 {
             dismiss()
         } else {
-            resultNote = "Added \(added)." + (invalid > 0 ? " \(invalid) line(s) weren't valid http(s) links." : "")
+            var note = "Added \(added)."
+            if duplicates > 0 { note += " \(duplicates) already in the queue." }
+            if invalid > 0 { note += " \(invalid) line(s) weren't valid http(s) links." }
+            resultNote = note
             if added > 0 { linksText = "" }
         }
     }
@@ -521,6 +566,7 @@ struct DownloadDetailView: View {
                             if checksumMD5 != nil {
                                 TextField("Paste an expected MD5 or SHA-256 to verify", text: $expectedChecksum)
                                     .autocorrectionDisabled().textInputAutocapitalization(.never)
+                                    .onChange(of: expectedChecksum) { _, _ in checksumVerdict = nil }
                                     .onSubmit { verify() }
                                 if let checksumVerdict {
                                     Text(checksumVerdict).font(.footnote)
@@ -542,7 +588,7 @@ struct DownloadDetailView: View {
                         }
                     }
                     Section("Link") {
-                        Text(item.urlString)
+                        Text(Self.redactedURL(item.urlString))
                             .font(.footnote).foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
@@ -565,6 +611,14 @@ struct DownloadDetailView: View {
                 ContentUnavailableView("Removed", systemImage: "trash")
             }
         }
+    }
+
+    static func redactedURL(_ string: String) -> String {
+        guard var comps = URLComponents(string: string) else { return string }
+        if comps.query != nil { comps.query = "…" }
+        comps.user = nil
+        comps.password = nil
+        return comps.string ?? string
     }
 
     private func detailStatus(_ item: DownloadItem) -> String {
@@ -603,13 +657,16 @@ struct DownloadDetailView: View {
     private func checksumButton(_ item: DownloadItem) -> some View {
         Button {
             checksumBusy = true
+            checksumVerdict = nil
             let url = manager.finalURL(for: item)
             Task.detached {
-                let md5 = Self.hashFile(url: url, md5: true)
-                let sha = Self.hashFile(url: url, md5: false)
+                let result = Self.hashFile(url: url)
                 await MainActor.run {
-                    checksumMD5 = md5
-                    checksumSHA = sha
+                    checksumMD5 = result?.md5
+                    checksumSHA = result?.sha
+                    if result == nil {
+                        checksumVerdict = "The file could not be read. It may have been moved or deleted in Files."
+                    }
                     checksumBusy = false
                 }
             }
@@ -632,20 +689,25 @@ struct DownloadDetailView: View {
         }
     }
 
-    private static func hashFile(url: URL, md5: Bool) -> String? {
+    /// One streaming pass updating both hashers; any read error
+    /// fails the whole checksum instead of hashing a prefix.
+    nonisolated private static func hashFile(url: URL) -> (md5: String, sha: String)? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         var md5Hasher = Insecure.MD5()
         var shaHasher = SHA256()
-        while true {
-            let chunk = (try? handle.read(upToCount: 1_048_576)) ?? nil
-            guard let chunk, !chunk.isEmpty else { break }
-            if md5 { md5Hasher.update(data: chunk) } else { shaHasher.update(data: chunk) }
+        do {
+            while true {
+                let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
+                if chunk.isEmpty { break }
+                md5Hasher.update(data: chunk)
+                shaHasher.update(data: chunk)
+            }
+        } catch {
+            return nil
         }
-        if md5 {
-            return md5Hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        }
-        return shaHasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return (md5Hasher.finalize().map { String(format: "%02x", $0) }.joined(),
+                shaHasher.finalize().map { String(format: "%02x", $0) }.joined())
     }
 }
 
