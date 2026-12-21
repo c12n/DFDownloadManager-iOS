@@ -6,7 +6,7 @@ import Security
 /// Minimal Keychain wrapper for the debrid API keys. Keys never touch
 /// UserDefaults or the state file.
 enum Keychain {
-    private static let service = "com.c12n.abdm.debrid"
+    private static let service = "com.c12n.dfdm.debrid"
 
     @discardableResult
     static func set(_ value: String, for account: String) -> Bool {

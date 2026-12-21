@@ -31,7 +31,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 @main
-struct ABDMApp: App {
+struct DFDMApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var manager = DownloadManager()
     @Environment(\.scenePhase) private var scenePhase

@@ -28,7 +28,7 @@ struct YTDLPInfo: Identifiable {
 }
 
 /// yt-dlp cannot run inside a sandboxed iOS app (it is a Python
-/// program that spawns processes), so ABDM talks to a yt-dlp server
+/// program that spawns processes), so DF Download Manager talks to a yt-dlp server
 /// instead: the user runs the standard youtube-dl-server (the
 /// yt-dlp fork's /api/info API) anywhere reachable, for example on
 /// their own home server, and the app asks it for the video's real

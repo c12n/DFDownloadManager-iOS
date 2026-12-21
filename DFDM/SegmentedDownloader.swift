@@ -27,7 +27,7 @@ final class BackgroundDownloadEngine: NSObject, URLSessionDownloadDelegate {
     var onFinish: ((UUID, RunnerResult, [SegmentInfo]) -> Void)?
     var backgroundCompletionHandler: (() -> Void)?
 
-    static let sessionIdentifier = "com.c12n.abdm.downloads"
+    static let sessionIdentifier = "com.c12n.dfdm.downloads"
 
     private struct TaskRecord: Codable {
         var segment: Int

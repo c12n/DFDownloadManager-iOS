@@ -306,6 +306,37 @@ final class DownloadManager: ObservableObject {
         return (added, invalid, duplicates)
     }
 
+    /// Imports a file the built-in browser had to fetch itself
+    /// (form-post and blob downloads WebKit handles internally)
+    /// into the category folders as a finished download.
+    @discardableResult
+    func importCompletedFile(at source: URL, suggestedFilename: String) -> Bool {
+        let category = DownloadCategory.detect(filename: suggestedFilename)
+        let name = uniqueFilename(sanitizeFilename(suggestedFilename), category: category)
+        var item = DownloadItem(urlString: "", filename: name)
+        item.categoryName = category.name
+        let dest = finalURL(for: item)
+        do {
+            try FileManager.default.moveItem(at: source, to: dest)
+        } catch {
+            do {
+                try FileManager.default.copyItem(at: source, to: dest)
+                try? FileManager.default.removeItem(at: source)
+            } catch {
+                return false
+            }
+        }
+        let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? NSNumber)?
+            .int64Value ?? -1
+        item.status = .completed
+        item.totalBytes = size
+        item.probed = true
+        items.append(item)
+        saveState()
+        notifyCompleted(item)
+        return true
+    }
+
     private func uniqueFilename(_ name: String, category: DownloadCategory,
                                 excluding excludedID: UUID? = nil) -> String {
         var candidate = name
@@ -1108,7 +1139,7 @@ final class DownloadManager: ObservableObject {
     /// batch only after the queue is saved.
     func drainSharedLinks() {
         guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: "group.com.c12n.abdm") else { return }
+            forSecurityApplicationGroupIdentifier: "group.com.c12n.dfdm") else { return }
         var files: [URL] = []
         if let contents = try? FileManager.default.contentsOfDirectory(
             at: container, includingPropertiesForKeys: nil) {
@@ -1236,7 +1267,7 @@ final class DownloadManager: ObservableObject {
         applyThrottle(aggregate: aggregate)
     }
 
-    /// Global speed limit (ABDM has one too): when the aggregate
+    /// Global speed limit (the original has one too): when the aggregate
     /// speed runs over the limit, suspend the running tasks; lift
     /// the suspension when it falls back under. Coarse on/off pacing
     /// at the speed-tick cadence.

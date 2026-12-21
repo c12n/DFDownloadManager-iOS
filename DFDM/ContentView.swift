@@ -3,14 +3,15 @@ import UIKit
 import CryptoKit
 
 extension Color {
-    /// AB Download Manager's brand purple.
-    static let abdm = Color(red: 0.537, green: 0.482, blue: 1.0)
+    /// DF Download Manager's brand purple (inherited from AB Download Manager).
+    static let dfdm = Color(red: 0.537, green: 0.482, blue: 1.0)
 }
 
 struct ContentView: View {
     @EnvironmentObject private var manager: DownloadManager
     @AppStorage(AppSettings.appearanceKey) private var appearance: String = "system"
     @State private var showAdd = false
+    @State private var showBrowser = false
     @State private var showSettings = false
     @State private var statusFilter: DownloadStatus? = nil
     @State private var categoryFilter: String? = nil
@@ -25,7 +26,7 @@ struct ContentView: View {
                 filterBar
                 list
             }
-            .navigationTitle("AB Download Manager")
+            .navigationTitle("DF Download Manager")
             .searchable(text: $searchText, prompt: "Search downloads")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -33,6 +34,9 @@ struct ContentView: View {
                         Button { manager.resumeAll() } label: { Label("Resume all", systemImage: "play.circle") }
                         Button { manager.pauseAll() } label: { Label("Pause all", systemImage: "pause.circle") }
                         Divider()
+                        Link(destination: URL(string: "https://github.com/c12n/DFDownloadManager-iOS")!) {
+                            Label("DF Download Manager on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
                         Button(role: .destructive) { manager.clearCompleted() } label: {
                             Label("Clear completed list", systemImage: "trash")
                         }
@@ -46,15 +50,19 @@ struct ContentView: View {
                         .accessibilityLabel("Settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
+                    Button { showBrowser = true } label: { Image(systemName: "globe") }
+                        .accessibilityLabel("Built-in browser")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button { showAdd = true } label: { Image(systemName: "plus.circle.fill") }
-                        .foregroundStyle(Color.abdm)
+                        .foregroundStyle(Color.dfdm)
                         .accessibilityLabel("Add download")
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 if manager.totalSpeed > 0 {
                     HStack(spacing: 8) {
-                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.abdm)
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.dfdm)
                         Text("Downloading at \(formatSpeed(manager.totalSpeed))")
                             .font(.footnote.weight(.semibold))
                         Spacer()
@@ -64,6 +72,9 @@ struct ContentView: View {
                 }
             }
             .sheet(isPresented: $showAdd) { AddDownloadView() }
+            .fullScreenCover(isPresented: $showBrowser) {
+                BrowserView().environmentObject(manager)
+            }
             .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(item: $shareItem) { item in
                 ShareSheet(url: manager.finalURL(for: item))
@@ -86,7 +97,7 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(appearance == "dark" ? .dark : appearance == "light" ? .light : nil)
-        .tint(Color.abdm)
+        .tint(Color.dfdm)
     }
 
     // MARK: Filters (the original's status + category filters)
@@ -125,7 +136,7 @@ struct ContentView: View {
             Label(title, systemImage: symbol)
                 .font(.footnote.weight(.semibold))
                 .padding(.horizontal, 10).padding(.vertical, 6)
-                .background(selected ? Color.abdm : Color(.secondarySystemBackground), in: Capsule())
+                .background(selected ? Color.dfdm : Color(.secondarySystemBackground), in: Capsule())
                 .foregroundStyle(selected ? Color.white : Color.primary)
         }
         .buttonStyle(.plain)
@@ -171,7 +182,7 @@ struct ContentView: View {
             if manager.items.isEmpty {
                 ContentUnavailableView("No downloads yet",
                                        systemImage: "arrow.down.circle",
-                                       description: Text("Tap + to add a link. Files download in parts with multiple connections, like the original AB Download Manager."))
+                                       description: Text("Tap + to add a link, or the globe to browse and capture downloads with your login session. Files download in parts with multiple connections, like the original AB Download Manager."))
             } else if filteredItems.isEmpty {
                 if searchText.isEmpty {
                     ContentUnavailableView("Nothing in this filter",
@@ -247,7 +258,7 @@ struct DownloadRow: View {
         HStack(spacing: 12) {
             Image(systemName: item.category.symbol)
                 .font(.title3)
-                .foregroundStyle(Color.abdm)
+                .foregroundStyle(Color.dfdm)
                 .frame(width: 30)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.filename)
@@ -313,7 +324,7 @@ struct DownloadRow: View {
         case .failed:
             Button { manager.retry(item) } label: {
                 Image(systemName: "arrow.clockwise.circle.fill").font(.title2)
-            }.buttonStyle(.plain).foregroundStyle(Color.abdm)
+            }.buttonStyle(.plain).foregroundStyle(Color.dfdm)
             .accessibilityLabel("Retry \(item.filename)")
         case .completed:
             Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(.green)
@@ -334,14 +345,14 @@ struct SegmentProgressView: View {
                     Capsule()
                         .fill(Color(.tertiarySystemFill))
                         .overlay(alignment: .leading) {
-                            Capsule().fill(Color.abdm)
+                            Capsule().fill(Color.dfdm)
                                 .frame(width: geo.size.width * item.fraction)
                         }
                 } else if item.segments.count == 1 {
                     Capsule()
                         .fill(Color(.tertiarySystemFill))
                         .overlay(alignment: .leading) {
-                            Capsule().fill(Color.abdm)
+                            Capsule().fill(Color.dfdm)
                                 .frame(width: geo.size.width * item.fraction)
                         }
                 } else {
@@ -350,7 +361,7 @@ struct SegmentProgressView: View {
                             .fill(Color(.tertiarySystemFill))
                             .overlay(alignment: .leading) {
                                 GeometryReader { inner in
-                                    Capsule().fill(Color.abdm)
+                                    Capsule().fill(Color.dfdm)
                                         .frame(width: inner.size.width * segmentFraction(seg))
                                 }
                             }
@@ -576,7 +587,7 @@ struct DownloadDetailView: View {
                         } header: {
                             Text("File")
                         } footer: {
-                            Text("Saved in Files, under ABDM / Downloads / \(item.category.name). The original app has a checksum tool too; here it lives on the finished file.")
+                            Text("Saved in Files, under DF Download Manager / Downloads / \(item.category.name). The original app has a checksum tool too; here it lives on the finished file.")
                         }
                     }
                     Section {
@@ -742,7 +753,7 @@ extension AddDownloadView {
         } header: {
             Text("Video sites (YT-DLP)")
         } footer: {
-            Text("Video sites are handled by your yt-dlp server (set it in Settings): it reads the page and lists real formats, then the file downloads in ABDM's own engine. Telegram public post links (t.me/channel/123) can just be pasted in Links above.")
+            Text("Video sites are handled by your yt-dlp server (set it in Settings): it reads the page and lists real formats, then the file downloads in DF Download Manager's own engine. Telegram public post links (t.me/channel/123) can just be pasted in Links above.")
         }
     }
 }
@@ -773,7 +784,7 @@ struct YTDLPFormatPicker: View {
                                 if let size = format.sizeBytes {
                                     Text(formatBytes(size)).font(.caption).foregroundStyle(.secondary)
                                 }
-                                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.abdm)
+                                Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.dfdm)
                             }
                         }
                     }

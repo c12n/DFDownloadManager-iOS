@@ -146,11 +146,11 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Link(destination: URL(string: "https://github.com/c12n/ABDownloadManager-iOS")!) {
+            Link(destination: URL(string: "https://github.com/c12n/DFDownloadManager-iOS")!) {
                 HStack {
-                    Text("This port")
+                    Text("This fork")
                     Spacer()
-                    Text("c12n/ABDownloadManager-iOS")
+                    Text("c12n/DFDownloadManager-iOS")
                         .foregroundStyle(.secondary)
                     Image(systemName: "arrow.up.forward.app")
                         .foregroundStyle(.secondary)
@@ -159,7 +159,7 @@ struct SettingsView: View {
         } header: {
             Text("About")
         } footer: {
-            Text("An iOS port of AB Download Manager by Amir Hossein Ghasemi and contributors, built from the original's design: multi-connection part downloads, queues, categories, per-download headers and checksums. The original is Apache License 2.0; this port keeps that license and credit.\n\niOS differences: there is no foreground service or reboot resume on iOS, so file downloads run on iOS's background transfer system (they continue with the app closed and are picked up again on launch), and HLS downloads that are interrupted by a relaunch settle as paused. There is no browser extension on iOS; share a link to ABDM from any app's share sheet instead.")
+            Text("DF Download Manager is an iOS fork of AB Download Manager by Amir Hossein Ghasemi and contributors, built from the original's design: multi-connection part downloads, queues, categories, per-download headers and checksums, plus a built-in browser with download capture. The original is Apache License 2.0; this fork keeps that license and credit. It is not affiliated with the original project.\n\niOS differences: there is no foreground service or reboot resume on iOS, so file downloads run on iOS's background transfer system (they continue with the app closed and are picked up again on launch), and HLS downloads that are interrupted by a relaunch settle as paused. There is no browser extension on iOS, so Safari downloads cannot be intercepted; use the built-in browser, or share a link to DF Download Manager from any app's share sheet.")
         }
     }
 }
@@ -178,7 +178,7 @@ struct DebridSettingsSection: View {
         } header: {
             Text("Debrid services")
         } footer: {
-            Text("With a verified service, hoster links it supports are fetched through it automatically, and magnet links and .torrent files are downloaded through it (the service fetches the torrent, ABDM downloads the files). Keys stay in the iOS Keychain on this device.")
+            Text("With a verified service, hoster links it supports are fetched through it automatically, and magnet links and .torrent files are downloaded through it (the service fetches the torrent, DF Download Manager downloads the files). Keys stay in the iOS Keychain on this device.")
         }
     }
 }

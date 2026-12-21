@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		E00000000000000000000001 /* ABDMApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000001 /* ABDMApp.swift */; };
+		E00000000000000000000001 /* DFDMApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000001 /* DFDMApp.swift */; };
 		E00000000000000000000002 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000002 /* Models.swift */; };
 		E00000000000000000000003 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000003 /* ContentView.swift */; };
 		E00000000000000000000004 /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000004 /* DownloadManager.swift */; };
@@ -17,6 +17,7 @@
 		E0000000000000000000000A /* Telegram.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000000A /* Telegram.swift */; };
 		E0000000000000000000000B /* YTDLP.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000000B /* YTDLP.swift */; };
 		E0000000000000000000000C /* HLSDownload.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000000C /* HLSDownload.swift */; };
+		E0000000000000000000000D /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0000000000000000000000D /* BrowserView.swift */; };
 		F1000000000000000000000C /* ShareExtension.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10000000000000000000001 /* ShareExtension.swift */; };
 		F10000000000000000000010 /* ShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = F10000000000000000000003 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		E00000000000000000000008 /* AppIcon60x60@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = D00000000000000000000008 /* AppIcon60x60@2x.png */; };
@@ -49,7 +50,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		D00000000000000000000001 /* ABDMApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ABDMApp.swift; sourceTree = "<group>"; };
+		D00000000000000000000001 /* DFDMApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DFDMApp.swift; sourceTree = "<group>"; };
 		D00000000000000000000002 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		D00000000000000000000003 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		D00000000000000000000004 /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
@@ -59,6 +60,7 @@
 		D0000000000000000000000A /* Telegram.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Telegram.swift; sourceTree = "<group>"; };
 		D0000000000000000000000B /* YTDLP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YTDLP.swift; sourceTree = "<group>"; };
 		D0000000000000000000000C /* HLSDownload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HLSDownload.swift; sourceTree = "<group>"; };
+		D0000000000000000000000D /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
 		D00000000000000000000008 /* AppIcon60x60@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@2x.png"; sourceTree = "<group>"; };
 		D00000000000000000000011 /* AppIcon60x60@3x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "AppIcon60x60@3x.png"; sourceTree = "<group>"; };
 		D00000000000000000000012 /* AppIcon1024.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = AppIcon1024.png; sourceTree = "<group>"; };
@@ -66,9 +68,9 @@
 		F10000000000000000000001 /* ShareExtension.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareExtension.swift; sourceTree = "<group>"; };
 		F10000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		F10000000000000000000003 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		F10000000000000000000014 /* ABDM.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ABDM.entitlements; sourceTree = "<group>"; };
+		F10000000000000000000014 /* DFDM.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = DFDM.entitlements; sourceTree = "<group>"; };
 		F10000000000000000000015 /* ShareExtension.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareExtension.entitlements; sourceTree = "<group>"; };
-		555555555555555555555555 /* ABDM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ABDM.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		555555555555555555555555 /* DFDM.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DFDM.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -92,7 +94,7 @@
 		222222222222222222222222 = {
 			isa = PBXGroup;
 			children = (
-				333333333333333333333333 /* ABDM */,
+				333333333333333333333333 /* DFDM */,
 				F10000000000000000000004 /* ShareExtension */,
 				444444444444444444444444 /* Products */,
 			);
@@ -108,10 +110,10 @@
 			path = ShareExtension;
 			sourceTree = "<group>";
 		};
-		333333333333333333333333 /* ABDM */ = {
+		333333333333333333333333 /* DFDM */ = {
 			isa = PBXGroup;
 			children = (
-				D00000000000000000000001 /* ABDMApp.swift */,
+				D00000000000000000000001 /* DFDMApp.swift */,
 				D00000000000000000000002 /* Models.swift */,
 				D00000000000000000000003 /* ContentView.swift */,
 				D00000000000000000000004 /* DownloadManager.swift */,
@@ -121,19 +123,20 @@
 				D0000000000000000000000A /* Telegram.swift */,
 				D0000000000000000000000B /* YTDLP.swift */,
 				D0000000000000000000000C /* HLSDownload.swift */,
-				F10000000000000000000014 /* ABDM.entitlements */,
+				D0000000000000000000000D /* BrowserView.swift */,
+				F10000000000000000000014 /* DFDM.entitlements */,
 				D00000000000000000000010 /* Info.plist */,
 				D00000000000000000000008 /* AppIcon60x60@2x.png */,
 				D00000000000000000000011 /* AppIcon60x60@3x.png */,
 				D00000000000000000000012 /* AppIcon1024.png */,
 			);
-			path = ABDM;
+			path = DFDM;
 			sourceTree = "<group>";
 		};
 		444444444444444444444444 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				555555555555555555555555 /* ABDM.app */,
+				555555555555555555555555 /* DFDM.app */,
 				F10000000000000000000003 /* ShareExtension.appex */,
 			);
 			name = Products;
@@ -142,9 +145,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		666666666666666666666666 /* ABDM */ = {
+		666666666666666666666666 /* DFDM */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 888888888888888888888888 /* Build configuration list for PBXNativeTarget "ABDM" */;
+			buildConfigurationList = 888888888888888888888888 /* Build configuration list for PBXNativeTarget "DFDM" */;
 			buildPhases = (
 				AAAAAAAAAAAAAAAAAAAAAAAA /* Sources */,
 				BBBBBBBBBBBBBBBBBBBBBBBB /* Frameworks */,
@@ -156,9 +159,9 @@
 			dependencies = (
 				F10000000000000000000012 /* PBXTargetDependency */,
 			);
-			name = ABDM;
-			productName = ABDM;
-			productReference = 555555555555555555555555 /* ABDM.app */;
+			name = DFDM;
+			productName = DFDM;
+			productReference = 555555555555555555555555 /* DFDM.app */;
 			productType = "com.apple.product-type.application";
 		};
 		F10000000000000000000005 /* ShareExtension */ = {
@@ -204,7 +207,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 777777777777777777777777 /* Build configuration list for PBXProject "ABDM" */;
+			buildConfigurationList = 777777777777777777777777 /* Build configuration list for PBXProject "DFDM" */;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -217,7 +220,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				666666666666666666666666 /* ABDM */,
+				666666666666666666666666 /* DFDM */,
 				F10000000000000000000005 /* ShareExtension */,
 			);
 		};
@@ -256,7 +259,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				E00000000000000000000001 /* ABDMApp.swift in Sources */,
+				E00000000000000000000001 /* DFDMApp.swift in Sources */,
 				E00000000000000000000002 /* Models.swift in Sources */,
 				E00000000000000000000003 /* ContentView.swift in Sources */,
 				E00000000000000000000004 /* DownloadManager.swift in Sources */,
@@ -266,6 +269,7 @@
 				E0000000000000000000000A /* Telegram.swift in Sources */,
 				E0000000000000000000000B /* YTDLP.swift in Sources */,
 				E0000000000000000000000C /* HLSDownload.swift in Sources */,
+				E0000000000000000000000D /* BrowserView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -276,7 +280,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
@@ -285,7 +289,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;
@@ -293,22 +297,22 @@
 		999999999999999999999993 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = ABDM/ABDM.entitlements;
+				CODE_SIGN_ENTITLEMENTS = DFDM/DFDM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = QD29U585ZA;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = ABDM/Info.plist;
+				INFOPLIST_FILE = DFDM/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.abdm;
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.dfdm;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -318,22 +322,22 @@
 		999999999999999999999994 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				CODE_SIGN_ENTITLEMENTS = ABDM/ABDM.entitlements;
+				CODE_SIGN_ENTITLEMENTS = DFDM/DFDM.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = QD29U585ZA;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = ABDM/Info.plist;
+				INFOPLIST_FILE = DFDM/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.abdm;
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.dfdm;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = iphoneos;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -346,18 +350,18 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = QD29U585ZA;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.abdm.ShareExtension;
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.dfdm.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -373,18 +377,18 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEVELOPMENT_TEAM = QD29U585ZA;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ShareExtension/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.4;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 0.3.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.abdm.ShareExtension;
+				MARKETING_VERSION = 0.4.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.c12n.dfdm.ShareExtension;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -397,7 +401,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		777777777777777777777777 /* Build configuration list for PBXProject "ABDM" */ = {
+		777777777777777777777777 /* Build configuration list for PBXProject "DFDM" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				999999999999999999999991 /* Debug */,
@@ -406,7 +410,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		888888888888888888888888 /* Build configuration list for PBXNativeTarget "ABDM" */ = {
+		888888888888888888888888 /* Build configuration list for PBXNativeTarget "DFDM" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				999999999999999999999993 /* Debug */,

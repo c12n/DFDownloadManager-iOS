@@ -10,7 +10,7 @@ import UIKit
 /// exported to a plain MP4 for the manager to file away.
 final class HLSKit: NSObject, AVAssetDownloadDelegate {
     static let shared = HLSKit()
-    static let sessionIdentifier = "com.c12n.abdm.hls"
+    static let sessionIdentifier = "com.c12n.dfdm.hls"
     var backgroundCompletionHandler: (() -> Void)?
     private var exports: [String: AVAssetExportSession] = [:]
 
@@ -132,13 +132,13 @@ final class HLSKit: NSObject, AVAssetDownloadDelegate {
             return
         }
         let output = FileManager.default.temporaryDirectory
-            .appendingPathComponent("abdm-hls-\(itemID.uuidString).mp4")
+            .appendingPathComponent("dfdm-hls-\(itemID.uuidString).mp4")
         try? FileManager.default.removeItem(at: output)
         export.outputURL = output
         export.outputFileType = .mp4
         tasksLock.lock(); exports[idString] = export; tasksLock.unlock()
         var bgTask = UIBackgroundTaskIdentifier.invalid
-        bgTask = UIApplication.shared.beginBackgroundTask(withName: "abdm-hls-export") {
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "dfdm-hls-export") {
             export.cancelExport()
         }
         export.exportAsynchronously { [weak self] in

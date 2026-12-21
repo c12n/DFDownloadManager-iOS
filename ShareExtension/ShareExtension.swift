@@ -1,21 +1,21 @@
 //
 //  ShareExtension.swift
-//  ABDM Share Extension
+//  DF Download Manager Share Extension
 //
-//  "ABDM" in the iOS share sheet: takes shared web URLs or
+//  "DF Download Manager" in the iOS share sheet: takes shared web URLs or
 //  text containing links (magnets included) and queues them in the
 //  main app through the shared App Group container. The app drains
 //  the queue when it next comes to the foreground, or right away if
-//  the user picks "Add and open ABDM".
+//  the user picks "Add and open DF".
 //
 
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-private let appGroupID = "group.com.c12n.abdm"
+private let appGroupID = "group.com.c12n.dfdm"
 
-final class ABDMShareController: UIViewController {
+final class DFDMShareController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         extractLinks { [weak self] links in
@@ -27,11 +27,11 @@ final class ABDMShareController: UIViewController {
                     guard Self.save(links) else {
                         let alert = UIAlertController(
                             title: "Couldn't queue links",
-                            message: "ABDM's shared container is unavailable. Open ABDM once, then share again.",
+                            message: "DF Download Manager's shared container is unavailable. Open DF Download Manager once, then share again.",
                             preferredStyle: .alert)
                         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
                             self.extensionContext?.cancelRequest(
-                                withError: NSError(domain: "com.c12n.abdm.share", code: 1))
+                                withError: NSError(domain: "com.c12n.dfdm.share", code: 1))
                         })
                         self.present(alert, animated: true)
                         return
@@ -40,7 +40,7 @@ final class ABDMShareController: UIViewController {
                     self.extensionContext?.completeRequest(returningItems: nil)
                 },
                 onCancel: { [weak self] in
-                    let error = NSError(domain: "com.c12n.abdm.share", code: 0, userInfo: nil)
+                    let error = NSError(domain: "com.c12n.dfdm.share", code: 0, userInfo: nil)
                     self?.extensionContext?.cancelRequest(withError: error)
                 })
             let host = UIHostingController(rootView: root)
@@ -142,7 +142,7 @@ final class ABDMShareController: UIViewController {
     /// extensions have no direct open-URL API). If it does not work,
     /// the links are still saved and start on the next manual open.
     private func openMainApp() {
-        guard let url = URL(string: "abdm://queue") else { return }
+        guard let url = URL(string: "dfdm://queue") else { return }
         // Modern open(_:options:completionHandler:) via the responder
         // chain first; the links are saved either way and drain on
         // the next foreground if opening is refused.
@@ -182,22 +182,22 @@ private struct ShareRootView: View {
                         Button {
                             onAdd(false)
                         } label: {
-                            HStack { Spacer(); Text("Add to ABDM").font(.headline); Spacer() }
+                            HStack { Spacer(); Text("Add to DF Download Manager").font(.headline); Spacer() }
                         }
                         Button {
                             onAdd(true)
                         } label: {
-                            HStack { Spacer(); Text("Add and open ABDM"); Spacer() }
+                            HStack { Spacer(); Text("Add and open DF"); Spacer() }
                         }
                     } footer: {
-                        Text("Plain Add queues the links; they start downloading the next time ABDM is opened.")
+                        Text("Plain Add queues the links; they start downloading the next time DF Download Manager is opened.")
                     }
                 }
                 Section {
                     Button(links.isEmpty ? "Done" : "Cancel", role: .cancel) { onCancel() }
                 }
             }
-            .navigationTitle("ABDM")
+            .navigationTitle("DF Download Manager")
             .navigationBarTitleDisplayMode(.inline)
         }
     }
